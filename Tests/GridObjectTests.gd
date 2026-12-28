@@ -13,15 +13,9 @@ func run() -> void:
 	_test_move_actor_object()
 	await _test_object_destruction()
 
-func _count_signal(_tile) -> void:
+func _count_signal(_tile, _actor, _entered) -> void:
 	_occupancy_signal_count += 1
 
-# a "unit" for grid bookkeeping tests only needs grid_position — using a real
-# Unit scene would drag in sprite assets this suite doesn't test
-class GridDummyUnit:
-	extends Unit
-	func _init() -> void:
-		data = UnitData.new()
 
 func _test_unit_placement_and_movement() -> void:
 	var grid = TestSuite.make_flat_grid(3, 1)
@@ -29,7 +23,7 @@ func _test_unit_placement_and_movement() -> void:
 	_occupancy_signal_count = 0
 	grid.tile_occupancy_changed.connect(_count_signal)
 
-	var unit = GridDummyUnit.new()
+	var unit = TestSuite.new_unit()
 	var a = Vector3i(0, 0, 0)
 	var b = Vector3i(1, 0, 0)
 
@@ -53,33 +47,42 @@ func _test_object_walkability() -> void:
 	var grid = TestSuite.make_flat_grid(2, 1)
 	add_child(grid)
 
-	var barrel = BattleObject.new()
+	var barrel = TestSuite.new_object()
 	add_child(barrel)
-	barrel.setup(TestSuite.make_object_data(false), Vector3i(0, 0, 0))
+	barrel.setup(TestSuite.make_object_data(false), Vector3i(0, 0, 0), grid)
 	grid.place_object(barrel, Vector3i(0, 0, 0))
 
-	var crate = BattleObject.new()
+	var crate = TestSuite.new_object()
 	add_child(crate)
-	crate.setup(TestSuite.make_object_data(true), Vector3i(1, 0, 0))
+	crate.setup(TestSuite.make_object_data(true), Vector3i(1, 0, 0), grid)
 	grid.place_object(crate, Vector3i(1, 0, 0))
 
 	# blocking semantics asserted from BOTH query surfaces (walkability + occupancy)
 	check(not grid.is_walkable(Vector3i(0, 0, 0)), "barrel: tile not walkable")
 	check(grid.is_cell_occupied(Vector3i(0, 0, 0)), "barrel: tile counts as occupied")
-	check(grid.is_walkable(Vector3i(1, 0, 0)), "crate: tile stays walkable")
-	check(not grid.is_cell_occupied(Vector3i(1, 0, 0)), "crate: tile does NOT count as occupied")
+	check(grid.get_tile(Vector3i(-1, -1, 1)) == null, "barrel: no stand-on top tile")
+	# a walkable object is stand-on-top, not walk-through: its base blocks like a
+	# barrel, and a separate walkable top tile sits "straight up": in this iso
+	# encoding that's a (-h, -h, +h) shift, so height 1 at (1,0,0) -> (0,-1,1)
+	check(not grid.is_walkable(Vector3i(1, 0, 0)), "crate: base tile not walkable")
+	check(grid.is_cell_occupied(Vector3i(1, 0, 0)), "crate: base tile counts as occupied")
+	var top = grid.get_tile(Vector3i(0, -1, 1))
+	check_not_null(top, "crate: top tile created at z + height")
+	if top != null:
+		check(grid.is_walkable(Vector3i(0, -1, 1)), "crate: top tile is walkable")
+		check(top.is_object_top, "crate: top tile flagged is_object_top")
 	check_eq(grid.get_object_at(Vector3i(1, 0, 0)), crate, "crate: still queryable as object")
 	check_eq(grid.get_actor_at(Vector3i(1, 0, 0)), crate, "crate: get_actor_at finds it")
 
 func _test_unit_and_walkable_object_coexist() -> void:
 	var grid = TestSuite.make_flat_grid(1, 1)
 	add_child(grid)
-	var crate = BattleObject.new()
+	var crate = TestSuite.new_object()
 	add_child(crate)
-	crate.setup(TestSuite.make_object_data(true), Vector3i(0, 0, 0))
+	crate.setup(TestSuite.make_object_data(true), Vector3i(0, 0, 0), grid)
 	grid.place_object(crate, Vector3i(0, 0, 0))
 
-	var unit = GridDummyUnit.new()
+	var unit = TestSuite.new_unit()
 	grid.place_unit(unit, Vector3i(0, 0, 0))
 	var tile = grid.get_tile(Vector3i(0, 0, 0))
 	check_eq(tile.unit_ref, unit, "coexist: tile holds unit")
@@ -90,9 +93,9 @@ func _test_unit_and_walkable_object_coexist() -> void:
 func _test_move_actor_object() -> void:
 	var grid = TestSuite.make_flat_grid(2, 1)
 	add_child(grid)
-	var barrel = BattleObject.new()
+	var barrel = TestSuite.new_object()
 	add_child(barrel)
-	barrel.setup(TestSuite.make_object_data(false), Vector3i(0, 0, 0))
+	barrel.setup(TestSuite.make_object_data(false), Vector3i(0, 0, 0), grid)
 	grid.place_object(barrel, Vector3i(0, 0, 0))
 
 	grid.move_actor(barrel, Vector3i(0, 0, 0), Vector3i(1, 0, 0))
@@ -103,9 +106,9 @@ func _test_move_actor_object() -> void:
 func _test_object_destruction() -> void:
 	var grid = TestSuite.make_flat_grid(1, 1)
 	add_child(grid)
-	var barrel = BattleObject.new()
+	var barrel = TestSuite.new_object()
 	add_child(barrel)
-	barrel.setup(TestSuite.make_object_data(false, 10), Vector3i(0, 0, 0))
+	barrel.setup(TestSuite.make_object_data(false, 10), Vector3i(0, 0, 0), grid)
 	grid.place_object(barrel, Vector3i(0, 0, 0))
 
 	var defeated: Array = []

@@ -38,12 +38,7 @@ func move_cursor(destination: Vector2, target_cell: Vector3i) -> void:
 # the cursor must clear that band (and the tile highlights above it) there;
 # everywhere else it stays at its normal terrain-level z.
 func _cursor_z(target_cell: Vector3i) -> int:
-	if _grid != null:
-		var tile := _grid.get_tile(target_cell)
-		if tile != null and tile.is_object_top:
-			# above the object (and its highlights) but below a unit standing there
-			return Constants.UNOCCLUDED_ACTOR_Z_INDEX + 4
-	return _base_z
+	return DepthOrder.cursor_z(_grid, target_cell, _base_z)
 
 func hide_cursor() -> void:
 	if is_visible:

@@ -4,23 +4,22 @@ extends TestSuite
 func _init() -> void:
 	suite_name = "TurnQueue"
 
-# lightweight unit double — TurnQueue only reads .data.speed / .data.is_dead
-class QueueDummyUnit:
-	extends Unit
-	func _init(speed: JobData.SpeedRank) -> void:
-		data = UnitData.new()
-		data.job = TestSuite.make_job(1.0, 1.0, 1.0, 1.0, 0, 0, speed)
-		data.resolve()
+# TurnQueue only reads .data.speed / .data.is_dead
+func _new_unit(speed: JobData.SpeedRank) -> Unit:
+	var data = UnitData.new()
+	data.job = TestSuite.make_job(1.0, 1.0, 1.0, 1.0, 0, 0, speed)
+	data.resolve()
+	return TestSuite.new_unit(data)
 
 func run() -> void:
 	_test_speed_ordering()
 	_test_sentinel_last()
 	_test_all_units_queries()
 
-func _make_units(ranks: Array) -> Array[Unit]:
-	var units: Array[Unit] = []
+func _make_units(ranks: Array) -> Array[BattleActor]:
+	var units: Array[BattleActor] = []
 	for rank in ranks:
-		var u = QueueDummyUnit.new(rank)
+		var u = _new_unit(rank)
 		add_child(u)
 		units.append(u)
 	return units

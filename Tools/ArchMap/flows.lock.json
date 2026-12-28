@@ -1,0 +1,279 @@
+{
+ "flows": {
+  "ability": {
+   "refs": {
+    "AbilityTiming.effect_impact_delay": "74b7ab257ac9",
+    "ActionResolver.resolve": "ec3ceb3747f2",
+    "BattleActor.apply_damage": "31bfc781e2c7",
+    "BattleManager._enter_resolving": "ca9a6e36a4c1",
+    "BattleManager.confirm_target": "7dd0dbbd5228",
+    "CinematicDirector.begin_sequence": "8d03f38f94ab",
+    "EffectExecutor.apply_effect": "e3aecab8b3d0",
+    "EffectExecutor.apply_tile_event_effects": "e9d8b103fd6d",
+    "UnitAbilityExecutor._execute_effect": "798b3aac5c0c",
+    "UnitAbilityExecutor._execute_sequence": "d50ead4165cb",
+    "UnitAbilityExecutor._face_target": "f262e4459c93",
+    "UnitAbilityExecutor._select_caster_animation": "1fad4fcabab3",
+    "UnitAbilityExecutor.execute_ability": "a4c417d953c9",
+    "UnitAbilityExecutor.resolve_ability": "425f0ac237a4",
+    "battle_scene._on_unit_ability": "0a5faaad5373"
+   },
+   "text": "faff70f1caa9"
+  },
+  "activate": {
+   "refs": {
+    "AIBrain._on_active_unit_changed": "939732e06c6f",
+    "BattleManager._simulate_cell_hover": "85645594ba52",
+    "BattleManager.active_unit_changed": "f4c1d6c75faa",
+    "BattleManager.change_state": "5a3e3bcb4979",
+    "BattleUI.on_turn_changed": "0150f86416a7",
+    "CharacterInfo._on_active_unit_changed": "63978588abd9",
+    "CinematicDirector._on_turn_changed": "0b8af095d2a9",
+    "TurnContext.refresh_move_range": "737667bb84c5",
+    "Unit.reset_turn": "308e50532781",
+    "battle_scene._on_active_unit_changed": "52572cc2ffc2"
+   },
+   "text": "404b4fe65049"
+  },
+  "ai_turn": {
+   "refs": {
+    "AIBrain._build_board_context": "a4f93a89c74b",
+    "AIBrain._choose_action": "92c60b860535",
+    "AIBrain._execute_ability": "e27d2ea69bf7",
+    "AIBrain._execute_action": "00e3a8418170",
+    "AIBrain._execute_move": "c8c3d994e2c5",
+    "AIBrain._filter_actions": "1aaf9ffd11d3",
+    "AIBrain._on_active_unit_changed": "939732e06c6f",
+    "AIBrain._take_turn": "469f34b472a7",
+    "ActionEnumerator.enumerate_actions": "3690e3065b0a",
+    "ActionEnumerator.get_reachable_tiles": "6202435a2e57",
+    "ActionScorer.score_actions": "a0a5520af7b9",
+    "BattleManager.end_turn": "3a2b89794654"
+   },
+   "text": "adf0c8583a5e"
+  },
+  "battle": {
+   "refs": {
+    "AIBrain._take_turn": "469f34b472a7",
+    "BattleManager._check_for_battle_end": "88e8588c72c4",
+    "BattleManager.end_turn": "3a2b89794654",
+    "BattleManager.set_active_unit": "71eddb1b6cfe",
+    "BattleManager.start_battle": "a0c5b34c20f9",
+    "TerrainTurnProcessor.process_terrain_turn": "20cc03bdfdb4",
+    "TurnQueue.start_next_turn": "c25eaf73625a",
+    "battle_scene._build_grid": "b44f97d69510",
+    "battle_scene._setup_systems": "abc451d8cd4d",
+    "battle_scene._spawn_actors": "ceae06f2c396"
+   },
+   "text": "23f83d2c68ed"
+  },
+  "battle_end": {
+   "refs": {
+    "BattleManager._check_for_battle_end": "88e8588c72c4",
+    "BattleManager.battle_ended": "3601804279d8",
+    "BattleManager.reset": "12dd54d2ab38",
+    "BattleUI._on_battle_end": "3a13f5d4ef28"
+   },
+   "text": "c11e83f9bb2e"
+  },
+  "cinematics": {
+   "refs": {
+    "CinematicDirector._enqueue": "7f1f7510ca77",
+    "CinematicDirector._pump": "cfefeb887b58",
+    "CinematicDirector.begin_batch": "e9dc9924e1c0",
+    "CinematicDirector.begin_sequence": "8d03f38f94ab",
+    "CinematicDirector.end_sequence": "ca70f58931e6",
+    "CinematicDirector.setup": "31b9690c1a25",
+    "CinematicDirector.wait_until_idle": "22efc97f4c4b"
+   },
+   "text": "bc86ffb273fa"
+  },
+  "effect_apply": {
+   "refs": {
+    "BattleTileData.apply_effect": "3beb0a3041bd",
+    "CinematicDirector._on_tile_effect_applied": "bd034ab021b5",
+    "EffectExecutor._check_neutralization": "f7fe4d523f22",
+    "EffectExecutor._is_immune": "9a959384dc55",
+    "EffectExecutor._play_apply_animation": "20f34329c137",
+    "EffectExecutor.apply_effect": "e3aecab8b3d0",
+    "EffectExecutor.remove_effect": "f6ffa3b8e06f",
+    "EffectHandler.resolve": "cc67a650e20c",
+    "TileVisualManager.play_effect_apply_animation": "f849f7d1f63e"
+   },
+   "text": "c7f80b5d987b"
+  },
+  "effect_tick": {
+   "refs": {
+    "EffectExecutor.convert_terrain": "c5f7197d6776",
+    "EffectExecutor.process_tick": "449caeb4f710",
+    "EffectExecutor.remove_effect": "f6ffa3b8e06f",
+    "EffectHandler._call_tile_conversion": "d870ede31936",
+    "EffectHandler._resolve_actor_damage": "eb5cca3c1327",
+    "EffectHandler._resolve_tile": "3206dcf98056",
+    "EffectHandler._resolve_tile_propagation": "9558b5ca7d09",
+    "EffectHandler.get_propagation_config": "b33b61a10440",
+    "EffectHandler.resolve": "cc67a650e20c",
+    "TileVisualManager._refresh_terrain_visual": "b8675c8b5567"
+   },
+   "text": "b003569a44d4"
+  },
+  "end_turn": {
+   "refs": {
+    "BattleManager._process_unit_turn_end_effects": "be54711df234",
+    "BattleManager.end_turn": "3a2b89794654",
+    "BattleManager.turn_ended": "f4c1d6c75faa",
+    "BattleUI._on_turn_ended": "c0abc7d6767f",
+    "CinematicDirector.begin_batch": "e9dc9924e1c0",
+    "CinematicDirector.end_batch": "6495eb3931e7",
+    "EffectHandler.on_unit_turn_end": "10c0ca6e7698",
+    "TurnQueue._on_turn_ended": "3a158b579b54"
+   },
+   "text": "54fd2eae50bc"
+  },
+  "grid_build": {
+   "refs": {
+    "BattleGrid.add_tile": "05e5fdce4cea",
+    "BattleGrid.build_from_tilemap": "a61ca526a872",
+    "BattleGrid.build_occlusion_map": "f8ef4091fec7",
+    "BattleGrid.create_tile": "4eab9ad514ac",
+    "DepthOrder.terrain_z": "5acc022f0320",
+    "battle_scene._layer_elevation": "a73b30e42c4a"
+   },
+   "text": "85a8e7df0996"
+  },
+  "input": {
+   "refs": {
+    "InputHandler._get_cell_under_mouse": "d5e17cb83f9f",
+    "InputHandler._unhandled_input": "6d44af41d32a",
+    "battle_scene._find_reachable_cell": "78c6b9765f99",
+    "battle_scene._on_cell_cancelled": "465ccb821bd0",
+    "battle_scene._on_cell_hovered": "19e2230b5510",
+    "battle_scene._on_cell_selected": "04dc3c6a904b",
+    "battle_scene._on_cursor_cell_changed": "85444ebacd91"
+   },
+   "text": "ea4d734d350e"
+  },
+  "move": {
+   "refs": {
+    "BattleGrid.move_actor": "1f45239421ac",
+    "BattleManager._enter_resolving": "ca9a6e36a4c1",
+    "BattleManager.confirm_move": "5eb7feb55aa3",
+    "DepthOrder.moving_actor_z": "f3f1833f80ee",
+    "EffectHandler.on_actor_entered_tile": "58f702cf00d2",
+    "MovementSequence.create": "3d882bff1def",
+    "Pathfinder.get_movement_path": "7f666d25f384",
+    "UnitMover._apply_entry_effects": "40f9adef421b",
+    "UnitMover._drain_queue": "0976b3905a1a",
+    "UnitMover._execute_sequence": "f34ab2736e50",
+    "UnitMover._update_water_state": "0e7f951e42c6",
+    "UnitMover.start_sequence": "e82867b63185",
+    "battle_scene._on_unit_moved": "cad3144ff8e5"
+   },
+   "text": "950a00de2d9d"
+  },
+  "player_turn": {
+   "refs": {
+    "BattleManager._enter_resolving": "ca9a6e36a4c1",
+    "BattleManager.confirm_move": "5eb7feb55aa3",
+    "BattleManager.confirm_target": "7dd0dbbd5228",
+    "BattleManager.end_turn": "3a2b89794654",
+    "BattleManager.select_ability": "0998bd3aff60",
+    "BattleManager.select_action_abilities": "b7aace1cec60",
+    "BattleManager.select_action_move": "2dccaf53f4f6",
+    "BattleUI._on_state_changed": "19bd5186deff",
+    "HighlightManager.show_move_range": "f0eb08814c3a",
+    "MovePlanner.plan_to": "4845652dd106",
+    "TurnContext.select_ability": "6e72c05e3f82",
+    "battle_scene._on_battle_state_changed": "58e336eac2a7",
+    "battle_scene._on_cell_cancelled": "465ccb821bd0",
+    "battle_scene._on_cell_selected": "04dc3c6a904b",
+    "battle_scene._on_waypoint_placed": "2b6956192f91",
+    "battle_scene._update_move_preview": "0326996fb66d"
+   },
+   "text": "699efbce0df2"
+  },
+  "rendering": {
+   "refs": {
+    "BattleActor.update_z_index": "83e37dedffba",
+    "BattleGrid.build_occlusion_map": "f8ef4091fec7",
+    "DepthOrder.actor_z": "2fb15d973230",
+    "DepthOrder.cursor_z": "c29c5673189b",
+    "DepthOrder.moving_actor_z": "f3f1833f80ee",
+    "DepthOrder.overlay_z": "4398921688e0",
+    "DepthOrder.terrain_z": "5acc022f0320",
+    "DepthOrder.tile_effect_z": "33cd7323f3ce",
+    "HighlightManager.show_move_range": "f0eb08814c3a",
+    "TileVisualManager.refresh": "f347024ea961"
+   },
+   "text": "6f430e82dbd3"
+  },
+  "setup": {
+   "refs": {
+    "AIBrain.setup": "4d307168ff07",
+    "BattleCamera.setup": "78e7d1e8a079",
+    "BattleManager.setup": "7b9c465820b3",
+    "BattleUI.setup": "a971ccbc1fa9",
+    "CinematicDirector.setup": "31b9690c1a25",
+    "Cursor.setup": "a8ebbbcd1035",
+    "EffectExecutor.setup": "09c083b6797a",
+    "HighlightManager.setup": "eed74f80008a",
+    "InputHandler.setup": "a6288f43dabf",
+    "MouseDetectRect.setup": "22a4af3b1bc1",
+    "Pathfinder.setup": "eed74f80008a",
+    "TileVisualManager.setup": "7d9cc0bdc006",
+    "UnitAbilityExecutor.setup": "4b1aa8422683",
+    "UnitMover.setup": "b2eacddcb2b6",
+    "battle_scene._setup_systems": "abc451d8cd4d"
+   },
+   "text": "ebb4c53de939"
+  },
+  "spawn": {
+   "refs": {
+    "BattleGrid.place_object": "cf6b8b3f2c0e",
+    "BattleGrid.place_unit": "5c4bb0f6ee7a",
+    "BattleManager.start_battle": "a0c5b34c20f9",
+    "TurnQueue.setup": "73a1fac2a6ef",
+    "UnitData.resolve": "4bfadea4632e",
+    "battle_scene._layer_elevation": "a73b30e42c4a",
+    "battle_scene._register_by_affiliation": "9106d86e6e82",
+    "battle_scene._spawn_object": "52e6b39e9e17",
+    "battle_scene._spawn_unit": "d0483c6a099d",
+    "battle_scene.world_to_grid": "07bf74a8a32e"
+   },
+   "text": "7f77025d2124"
+  },
+  "terrain_turn": {
+   "refs": {
+    "BattleManager.end_turn": "3a2b89794654",
+    "CinematicDirector.begin_batch": "e9dc9924e1c0",
+    "CinematicDirector.end_batch": "6495eb3931e7",
+    "CinematicDirector.wait_until_idle": "22efc97f4c4b",
+    "EffectExecutor.process_tick": "449caeb4f710",
+    "TerrainTurnProcessor._process_cell": "6d2f73615607",
+    "TerrainTurnProcessor._process_object": "33b4a054f882",
+    "TerrainTurnProcessor.process_terrain_turn": "20cc03bdfdb4",
+    "battle_scene._on_battle_state_changed": "58e336eac2a7"
+   },
+   "text": "8e8753e1600d"
+  },
+  "tests": {
+   "refs": {
+    "BattleTestRunner": "fc7b68488288",
+    "TestRunner.run_all": "4bf71b0423be",
+    "battle_scene._spawn_from_scenario": "3c18d6802d52"
+   },
+   "text": "964ff9b43d7e"
+  },
+  "turn_order": {
+   "refs": {
+    "BattleManager.set_active_unit": "71eddb1b6cfe",
+    "TurnQueue._on_turn_ended": "3a158b579b54",
+    "TurnQueue.determine_turn_order": "355f41937b57",
+    "TurnQueue.get_next_participant": "07d0e33a3193",
+    "TurnQueue.start_next_turn": "c25eaf73625a"
+   },
+   "text": "f49e1ec3b2cd"
+  }
+ },
+ "version": 1
+}

@@ -4,17 +4,18 @@ extends TestSuite
 func _init() -> void:
 	suite_name = "Pathfinder"
 
-class PathDummyUnit:
-	extends Unit
-	func _init() -> void:
-		data = UnitData.new()
-		data.resolve()
+# a unit with resolved default stats, backed by the real Unit scene
+func _new_unit() -> Unit:
+	var data = UnitData.new()
+	data.resolve()
+	return TestSuite.new_unit(data)
 
 func run() -> void:
 	_test_movement_range_exact()
 	_test_blocking_object()
 	_test_walkable_object_passthrough()
 	_test_ability_targeting()
+	_test_enemy_in_range_shown_invalid()
 	_test_movement_path_steps()
 
 func _make(grid_w: int, grid_h: int) -> Array:
@@ -35,7 +36,7 @@ func _test_movement_range_exact() -> void:
 	var setup = _make(5, 5)
 	var grid: BattleGrid = setup[0]
 	var pf: Pathfinder = setup[1]
-	var unit = PathDummyUnit.new()
+	var unit = _new_unit()
 	add_child(unit)
 	grid.place_unit(unit, Vector3i(2, 2, 0))
 
@@ -53,13 +54,13 @@ func _test_blocking_object() -> void:
 	var setup = _make(3, 1)
 	var grid: BattleGrid = setup[0]
 	var pf: Pathfinder = setup[1]
-	var unit = PathDummyUnit.new()
+	var unit = _new_unit()
 	add_child(unit)
 	grid.place_unit(unit, Vector3i(0, 0, 0))
 
-	var barrel = BattleObject.new()
+	var barrel = TestSuite.new_object()
 	add_child(barrel)
-	barrel.setup(TestSuite.make_object_data(false), Vector3i(1, 0, 0))
+	barrel.setup(TestSuite.make_object_data(false), Vector3i(1, 0, 0), grid)
 	grid.place_object(barrel, Vector3i(1, 0, 0))
 
 	var cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(2), unit)
@@ -70,30 +71,58 @@ func _test_walkable_object_passthrough() -> void:
 	var setup = _make(3, 1)
 	var grid: BattleGrid = setup[0]
 	var pf: Pathfinder = setup[1]
-	var unit = PathDummyUnit.new()
+	var unit = _new_unit()
 	add_child(unit)
 	grid.place_unit(unit, Vector3i(0, 0, 0))
 
-	var crate = BattleObject.new()
+	var crate = TestSuite.new_object()
 	add_child(crate)
-	crate.setup(TestSuite.make_object_data(true), Vector3i(1, 0, 0))
+	crate.setup(TestSuite.make_object_data(true), Vector3i(1, 0, 0), grid)
 	grid.place_object(crate, Vector3i(1, 0, 0))
 
-	var cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(2), unit)
-	check(cells.has(Vector3i(1, 0, 0)) and cells[Vector3i(1, 0, 0)] == true, "crate: its cell IS a valid destination")
-	check(cells.has(Vector3i(2, 0, 0)) and cells[Vector3i(2, 0, 0)] == true, "crate: corridor beyond it reachable")
+	# a walkable object is stand-on-top, not walk-through: its base cell blocks,
+	# and place_object() adds a walkable top tile "straight up", which in this
+	# iso encoding is a (-h, -h, +h) shift: height 1 at (1,0,0) -> (0,-1,1)
+	var cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(3), unit)
+	check(not (cells.has(Vector3i(1, 0, 0)) and cells[Vector3i(1, 0, 0)] == true), "crate: base cell is not a destination")
+	check(cells.has(Vector3i(0, -1, 1)) and cells[Vector3i(0, -1, 1)] == true, "crate: its top IS a valid destination")
+	check(cells.has(Vector3i(2, 0, 0)) and cells[Vector3i(2, 0, 0)] == true, "crate: corridor beyond reachable by climbing over")
+
+func _test_enemy_in_range_shown_invalid() -> void:
+	# 4x1 corridor, enemy on cell 1: the enemy cell shows as in range but invalid
+	# (red), like an ally you can't stop on. The corridor behind it stays unreachable.
+	var setup = _make(4, 1)
+	var grid: BattleGrid = setup[0]
+	var pf: Pathfinder = setup[1]
+	var unit = _new_unit()
+	add_child(unit)
+	grid.place_unit(unit, Vector3i(0, 0, 0))
+	var enemy = _new_unit()
+	add_child(enemy)
+	grid.place_unit(enemy, Vector3i(1, 0, 0))
+	# _is_ally() splits teams by BattleManager.player_units membership; register the
+	# mover as a player so the other unit really is an enemy. Restored below.
+	BattleManager.player_units.append(unit)
+
+	var cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(3), unit)
+	check(cells.has(Vector3i(1, 0, 0)) and cells[Vector3i(1, 0, 0)] == false, "enemy: its cell in range but marked invalid")
+	check(not cells.has(Vector3i(2, 0, 0)), "enemy: still blocks the corridor beyond it")
+
+	# out of range: an enemy past max_range must not appear at all
+	var far = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(0), unit)
+	check(not far.has(Vector3i(1, 0, 0)), "enemy: beyond max range not shown")
+	BattleManager.player_units.erase(unit)
 
 func _test_ability_targeting() -> void:
 	var setup = _make(3, 1)
 	var grid: BattleGrid = setup[0]
 	var pf: Pathfinder = setup[1]
-	var caster = PathDummyUnit.new()
+	var caster = _new_unit()
 	add_child(caster)
 	grid.place_unit(caster, Vector3i(0, 0, 0))
-	var enemy = PathDummyUnit.new()
+	var enemy = _new_unit()
 	add_child(enemy)
 	grid.place_unit(enemy, Vector3i(1, 0, 0))
-	# enemy: not registered in BattleManager.player_units, so _is_ally == false
 
 	var ability = AbilityData.new()
 	ability.min_range = 1
@@ -112,7 +141,7 @@ func _test_movement_path_steps() -> void:
 	var setup = _make(3, 1)
 	var grid: BattleGrid = setup[0]
 	var pf: Pathfinder = setup[1]
-	var unit = PathDummyUnit.new()
+	var unit = _new_unit()
 	add_child(unit)
 	grid.place_unit(unit, Vector3i(0, 0, 0))
 

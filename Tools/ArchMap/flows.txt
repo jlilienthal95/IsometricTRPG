@@ -1,0 +1,341 @@
+// =============================================================================
+// ArchMap curated flows: the hand-written, top-down "how it works" layer.
+//
+// Everything BELOW these diagrams (function bodies, calls, callers, signals) is
+// generated from the code by build_archmap.py. These flows are the map on top:
+// plain-language steps that link down into that generated detail.
+//
+// Format (2 spaces per indent level):
+//   == flow_id | Title             starts a flow
+//   > text                         description (of the flow, or of the step above)
+//   - Step label                   a step
+//       @ref Class.func            links the step to a function (or Class / Class.signal)
+//       #flow other_id             double-click drills into that flow instead
+//   loop Label / if Label / else Label / par Label    containers; children indented
+//
+// Steps whose @ref functions change after the last review are flagged "stale"
+// (see Tools/ArchMap/README.md); the pre-push hook asks Claude to update them.
+// =============================================================================
+
+== battle | Battle lifecycle
+> The whole battle from scene load to win/lose. Everything is driven by one state machine (BattleManager) and one turn queue (TurnQueue); systems react to their signals rather than calling each other directly.
+- Build the logical grid  @ref battle_scene._build_grid  #flow grid_build
+  > Every ElevationN TileMapLayer is read into BattleGrid as BattleTileData, then the occlusion map is precomputed.
+- Set up systems  @ref battle_scene._setup_systems  #flow setup
+  > Hands every system its references and wires the signals that drive the battle.
+- Spawn actors  @ref battle_scene._spawn_actors  #flow spawn
+  > ActorMarkers placed in the editor become Units and BattleObjects on the grid; units are sorted into player/enemy turn queues.
+- Start the battle  @ref BattleManager.start_battle
+  > Stores the rosters and defers the first TurnQueue.start_next_turn.
+loop Turn loop: repeats until a win or loss condition fires
+  - Pick the next participant  @ref TurnQueue.start_next_turn  #flow turn_order
+    > Pops the front of the speed-ordered queue and cycles it to the back. Dead units are skipped.
+  if A unit's turn
+    - Activate the unit  @ref BattleManager.set_active_unit  #flow activate
+      > Emits active_unit_changed; the scene, AI, HUD and camera all react.
+    if Player-controlled
+      - Player chooses actions  #flow player_turn
+        > Menu -> move / ability / wait, through the state machine.
+    else Enemy or neutral
+      - AI plays the turn  @ref AIBrain._take_turn  #flow ai_turn
+        > Enumerate, score and pick an action, then drive the same BattleManager calls a player would.
+  else The terrain sentinel's turn
+    - Terrain turn  @ref TerrainTurnProcessor.process_terrain_turn  #flow terrain_turn
+      > Every active tile/object effect ticks once (fire spreads, ice melts, terrain converts).
+  - End the turn  @ref BattleManager.end_turn  #flow end_turn
+    > Resolves the unit's turn-end effects, then emits turn_ended, which advances the queue.
+- Battle ends  @ref BattleManager._check_for_battle_end  #flow battle_end
+  > Checked after every resolved action. Emits battle_ended(won) and enters BATTLE_END.
+
+== grid_build | Building the grid
+> Turns the editor's tilemap layers into the logical grid every system queries. Elevation comes from the layer NAME (the first run of digits), so Elevation3W_Bottom is elevation 3 with its own z_offset.
+loop For each child of TerrainLayers
+  - Read the layer's elevation  @ref battle_scene._layer_elevation
+    > First digits in the name; non-elevation nodes return -1 and are skipped.
+  - Set the layer's z_index  @ref DepthOrder.terrain_z
+    > elevation * stride + the layer's z_offset meta.
+  - Read every used cell into BattleTileData  @ref BattleGrid.build_from_tilemap
+    > Each tile remembers its source_layer so later redraws go back to the exact same layer.
+  - Create one tile  @ref BattleGrid.create_tile
+    > Reads terrain_type / is_walkable / is_visual_only from the tileset's custom data. Visual-only tiles are skipped.
+  - Register it  @ref BattleGrid.add_tile
+- Precompute the occlusion map  @ref BattleGrid.build_occlusion_map  #flow rendering
+  > For every cell: which higher tiles are drawn in front of it. Actors and effects use this to pick their z-index.
+
+== setup | Setting up systems
+> battle_scene._setup_systems hands each system the references it needs and connects the signals that make the battle run. After this, almost everything happens in reaction to BattleManager / BattleEvents signals.
+par Input and cursor
+  - Mouse to grid cell  @ref InputHandler.setup  #flow input
+  - Cursor  @ref Cursor.setup
+  - Edge-of-screen camera panning  @ref MouseDetectRect.setup
+par Presentation
+  - Cinematics (camera beats, letterbox)  @ref CinematicDirector.setup  #flow cinematics
+  - Battle UI and HUD menus  @ref BattleUI.setup
+  - Camera  @ref BattleCamera.setup
+  - Range / path highlights  @ref HighlightManager.setup
+  - Tile effect visuals  @ref TileVisualManager.setup  #flow rendering
+par Game logic
+  - Pathfinding  @ref Pathfinder.setup
+  - State machine  @ref BattleManager.setup
+  - Ability execution  @ref UnitAbilityExecutor.setup  #flow ability
+  - Effect execution  @ref EffectExecutor.setup  #flow effect_apply
+  - Movement execution  @ref UnitMover.setup  #flow move
+  - Enemy AI  @ref AIBrain.setup  #flow ai_turn
+- Wire the battle signals  @ref battle_scene._setup_systems
+  > BattleManager.state_changed -> battle_scene._on_battle_state_changed; active_unit_changed -> _on_active_unit_changed; unit_moved -> _on_unit_moved; unit_executed_ability -> _on_unit_ability; InputHandler.cell_* -> the scene's input handlers; BattleGrid.tile_occupancy_changed -> TileVisualManager.refresh.
+
+== spawn | Spawning actors
+> Normal play spawns from ActorMarkers placed in the map. The test runner instead sets battle_scene.test_scenario and spawns randomly (_spawn_from_scenario).
+loop For each node in the "actor_markers" group
+  - Find the marker's elevation  @ref battle_scene._layer_elevation
+    > Markers must be children of the ElevationN layer they stand on; anything else is skipped with a warning.
+  - Convert its position to a cell  @ref battle_scene.world_to_grid
+    > Exact inverse of grid_to_world. A cell with no tile is skipped with a warning.
+  if The marker holds UnitData
+    - Spawn the unit  @ref battle_scene._spawn_unit
+      > Picks the scene (unit override -> job scene -> generic Unit.tscn), resolves stats, places it.
+    - Resolve stats  @ref UnitData.resolve
+      > Equipment, abilities, then stats (base * job modifier + per-level growth).
+    - Put it on the grid  @ref BattleGrid.place_unit
+    - Sort into a team  @ref battle_scene._register_by_affiliation
+      > PLAYER / ENEMY by BattleActorData.type. NEUTRAL units never take turns.
+  else The marker holds BattleObjectData
+    - Spawn the object  @ref battle_scene._spawn_object
+    - Put it on the grid  @ref BattleGrid.place_object
+      > A walkable object blocks its base cell and gets a stand-on "object top" tile straight up at (x-h, y-h, z+h).
+- Build the turn order  @ref TurnQueue.setup  #flow turn_order
+- Start the battle  @ref BattleManager.start_battle
+
+== turn_order | Turn order
+> TurnQueue holds every participant plus one TerrainTurnParticipant sentinel at the end, so terrain ticks exactly once per round.
+- Order by speed rank  @ref TurnQueue.determine_turn_order
+  > All FAST before NORMAL before SLOW; order within a rank is shuffled each battle. The sentinel goes last.
+- Advance  @ref TurnQueue.start_next_turn
+  > Skips dead units (their bodies stay on the field).
+- Pop and cycle  @ref TurnQueue.get_next_participant
+  > Mutates the queue. Use get_all_units to inspect without advancing.
+- Hand over to the state machine  @ref BattleManager.set_active_unit  #flow activate
+- When the turn ends, advance again  @ref TurnQueue._on_turn_ended
+  > Connected to BattleManager.turn_ended.
+
+== activate | Activating a unit
+> set_active_unit is the single point where "who is acting" changes. It emits active_unit_changed and every interested system reacts on its own.
+if The participant is the terrain sentinel
+  - Enter TERRAIN_TURN and bump the round  @ref BattleManager.change_state  #flow terrain_turn
+else A unit
+  - Move the cursor to it  @ref BattleManager._simulate_cell_hover
+  - Reset its move/act flags  @ref Unit.reset_turn
+  - Emit active_unit_changed  @ref BattleManager.active_unit_changed
+    > Listeners below all run off this one signal.
+  par Reactions
+    - Build the TurnContext (move range)  @ref battle_scene._on_active_unit_changed
+      > The ONLY place _turn_context is assigned, so move range can't desync from the active unit.
+    - Reachable cells for this unit  @ref TurnContext.refresh_move_range
+    - AI takes over if not player-controlled  @ref AIBrain._on_active_unit_changed  #flow ai_turn
+    - HUD rebinds to the unit  @ref BattleUI.on_turn_changed
+    - Cinematics note the turn change  @ref CinematicDirector._on_turn_changed
+    - Info panel shows the unit  @ref CharacterInfo._on_active_unit_changed
+  - Enter ACTION_SELECT  @ref BattleManager.change_state
+    > state_changed -> BattleUI shows the action menu; battle_scene clears highlights.
+
+== player_turn | A player's turn
+> The player drives BattleManager through the HUD menu and the grid. Each choice is a state transition; battle_scene._on_battle_state_changed and BattleUI._on_state_changed react to every state.
+- ACTION_SELECT: show the action menu  @ref BattleUI._on_state_changed
+  > Move / Abilities / Equipment / Wait buttons are wired straight to BattleManager in BattleHUD.setup.
+if Move
+  - Enter MOVE_SELECT  @ref BattleManager.select_action_move
+  - Show the move range, arm the route planner  @ref battle_scene._on_battle_state_changed
+  - Blue range tiles  @ref HighlightManager.show_move_range
+  - Hover: preview the route  @ref battle_scene._update_move_preview
+    > Green path, gold waypoints, red when over range.
+  - Shift+click: add a waypoint  @ref battle_scene._on_waypoint_placed
+  - Route through waypoints  @ref MovePlanner.plan_to
+  - Click: confirm the destination  @ref battle_scene._on_cell_selected
+  - Execute the move  @ref BattleManager.confirm_move  #flow move
+else Abilities
+  - Enter ABILITIES_SELECT  @ref BattleManager.select_action_abilities
+  - Pick an ability -> TARGET_SELECT  @ref BattleManager.select_ability
+  - Ability range computed  @ref TurnContext.select_ability
+  - Target range shown  @ref battle_scene._on_battle_state_changed
+  - Click a target  @ref battle_scene._on_cell_selected
+  - Execute the ability  @ref BattleManager.confirm_target  #flow ability
+else Wait
+  - End the turn  @ref BattleManager.end_turn  #flow end_turn
+- Cancel / right-click backs out one step  @ref battle_scene._on_cell_cancelled
+  > Pops a waypoint first; otherwise undoes an unhazarded move and returns to ACTION_SELECT.
+- After an action, back to ACTION_SELECT until both move and act are used  @ref BattleManager._enter_resolving
+
+== input | Input
+> InputHandler turns raw mouse/keyboard into grid-level signals; battle_scene routes them by the current BattleState.
+- Raw input to signals  @ref InputHandler._unhandled_input
+  > cell_hovered, cell_selected, waypoint_placed (shift+click), cell_cancelled, center_camera_called.
+- Mouse to cell  @ref InputHandler._get_cell_under_mouse
+  > Offsets by TILE_ORIGIN_OFFSET for the tile's bottom origin.
+- Hover moves the cursor  @ref battle_scene._on_cell_hovered
+- Cursor cell changed: info panel + route preview  @ref battle_scene._on_cursor_cell_changed
+- Click is routed by state  @ref battle_scene._on_cell_selected
+- Which 3D cell was meant  @ref battle_scene._find_reachable_cell
+  > Picks the reachable cell at that (x,y), whatever elevation.
+- Cancel  @ref battle_scene._on_cell_cancelled
+
+== move | Moving a unit
+> Movement runs as a queue of MovementSequences. Effects that redirect movement (ice, wind) interrupt the queue instead of mutating in-flight state.
+- Consume the move and announce it  @ref BattleManager.confirm_move
+  > Emits unit_moved, then waits in RESOLVING for UnitMover.movement_complete.
+- Compute the path  @ref battle_scene._on_unit_moved
+- Shortest path  @ref Pathfinder.get_movement_path
+- Wrap it in a sequence  @ref MovementSequence.create
+- Start the queue  @ref UnitMover.start_sequence
+loop For each step in the sequence
+  - Move on the grid (occupancy, riders)  @ref BattleGrid.move_actor
+    > Emits tile_occupancy_changed for both tiles; carries a unit standing on a moving object.
+  - Z-index while moving  @ref DepthOrder.moving_actor_z  #flow rendering
+  - Face, animate, tween to the cell  @ref UnitMover._execute_sequence
+  - Water shader  @ref UnitMover._update_water_state
+  - Tile-entry effects  @ref UnitMover._apply_entry_effects
+    > Fire burns, ice makes you slip, wind pushes. Any of these may interrupt the sequence.
+  - Handler reacts to the actor entering  @ref EffectHandler.on_actor_entered_tile
+- Queue empty: idle, emit movement_complete  @ref UnitMover._drain_queue
+- Check for battle end, back to ACTION_SELECT  @ref BattleManager._enter_resolving
+
+== ability | Using an ability
+> Ability execution is frame-timed: impact happens on the caster animation's impact frame, and travelling visuals (arrows, projectiles) can delay impact until arrival.
+- Consume the action and announce it  @ref BattleManager.confirm_target
+  > Emits unit_executed_ability, waits in RESOLVING for UnitAbilityExecutor.ability_complete.
+- Hand off to the executor  @ref battle_scene._on_unit_ability
+- Validate and start  @ref UnitAbilityExecutor.execute_ability
+- Run the sequence  @ref UnitAbilityExecutor._execute_sequence
+  - Open a cinematic beat  @ref CinematicDirector.begin_sequence
+  - Face the target  @ref UnitAbilityExecutor._face_target
+  - Pre-resolve the hit (pure math)  @ref ActionResolver.resolve
+    > Damage, crits, etc. No HP changes here.
+  - Pick ATTACK vs ATTACK_FINISHER  @ref UnitAbilityExecutor._select_caster_animation
+  - Frame timing  @ref AbilityTiming.effect_impact_delay
+  - Spawn and send the visual  @ref UnitAbilityExecutor._execute_effect
+    > AbilityVisual subclasses: Projectile, Arrow, Instant.
+- Apply the result at impact  @ref UnitAbilityExecutor.resolve_ability
+  - Damage / heal  @ref BattleActor.apply_damage
+    > The single place HP changes; emits BattleEvents.hp_changed (camera beat, damage number).
+  - Status / tile effects  @ref EffectExecutor.apply_effect  #flow effect_apply
+  - Tile reactions to the hit  @ref EffectExecutor.apply_tile_event_effects
+- Emit ability_complete, back to ACTION_SELECT  @ref BattleManager._enter_resolving
+
+== ai_turn | AI turn
+> AIBrain drives any non-player unit through the SAME BattleManager calls the player uses, so AI moves and abilities go through identical validation and resolution.
+- Take over the turn  @ref AIBrain._on_active_unit_changed
+- Plan the turn  @ref AIBrain._take_turn
+  - Board snapshot  @ref AIBrain._build_board_context
+  - Every legal (move, ability, target) combination  @ref ActionEnumerator.enumerate_actions
+  - Reachable tiles  @ref ActionEnumerator.get_reachable_tiles
+  - Drop pointless options (dead, self, allies)  @ref AIBrain._filter_actions
+  - Score with weighted Considerations  @ref ActionScorer.score_actions
+  - Pick by the unit's Intelligence  @ref AIBrain._choose_action
+    > Sorted candidates are bucketed (split_array); smarter units pick from better buckets.
+- Play it out  @ref AIBrain._execute_action
+  - Move  @ref AIBrain._execute_move  #flow move
+  - Ability  @ref AIBrain._execute_ability  #flow ability
+- End the turn  @ref BattleManager.end_turn  #flow end_turn
+
+== terrain_turn | Terrain turn
+> Once per round the sentinel's turn ticks every active tile and object effect. The processor knows nothing about cameras: cinematic beats happen reactively from BattleEvents.
+- Enter TERRAIN_TURN  @ref battle_scene._on_battle_state_changed
+  > Skips straight to end_turn when no tile or object has an active effect.
+- Process the turn  @ref TerrainTurnProcessor.process_terrain_turn
+  - Arm a lazy cinematic batch  @ref CinematicDirector.begin_batch
+    > The letterbox only opens if a tick actually produces a beat.
+  loop For each effect, for each cell that has it
+    - Tick the tile  @ref TerrainTurnProcessor._process_cell
+    - One tick  @ref EffectExecutor.process_tick  #flow effect_tick
+    - Let its beats play  @ref CinematicDirector.wait_until_idle
+  loop For each object with an effect
+    - Tick the object  @ref TerrainTurnProcessor._process_object
+  - Close the batch  @ref CinematicDirector.end_batch
+- End the turn  @ref BattleManager.end_turn  #flow end_turn
+
+== effect_apply | Applying an effect
+> The one entry point for putting an effect on a Unit, BattleObject or tile.
+- Apply  @ref EffectExecutor.apply_effect
+  - Immune? Play the immune animation and stop  @ref EffectExecutor._is_immune
+  - Does it neutralize something already there (SOAKED puts out BURNING)  @ref EffectExecutor._check_neutralization
+  - Store it and index it in the grid  @ref BattleTileData.apply_effect
+  if A new tile effect
+    - Visual beat via BattleEvents.tile_effect_applied  @ref CinematicDirector._on_tile_effect_applied  #flow cinematics
+    - Effect sprite on the tile  @ref TileVisualManager.play_effect_apply_animation  #flow rendering
+    - Resolve the handler immediately (instant spread, conversion)  @ref EffectHandler.resolve  #flow effect_tick
+  else A new unit/object effect
+    - Unit-side animation  @ref EffectExecutor._play_apply_animation
+- Removal (expired, neutralized, melted)  @ref EffectExecutor.remove_effect
+  > Restores cached terrain for reversible effects, then calls the handler's on_removed hook.
+
+== effect_tick | One effect tick
+> What a handler does each tick. All behaviour is configured per effect by get_propagation_config() (PropagationConfig); handlers only act through context.executor.
+- Count the tick, decrement rounds  @ref EffectExecutor.process_tick
+- Handler resolve  @ref EffectHandler.resolve
+  - Neutralized by something on the target? Remove  @ref EffectExecutor.remove_effect
+  - Terrain can't sustain it (SUSCEPTIBLE_TERRAIN)? Remove
+  if On a tile
+    - Tile behaviour  @ref EffectHandler._resolve_tile
+    - Instant conversion (FROZEN -> ICE)  @ref EffectHandler._call_tile_conversion
+    - Threshold, spread, neighbours, occupants  @ref EffectHandler._resolve_tile_propagation
+      > At DURATION_THRESHOLD_TICKS: remove + convert terrain (BURNING -> ASH). Otherwise spread (gradual or instant) to susceptible neighbours and occupants.
+    - Convert terrain and redraw the tile  @ref EffectExecutor.convert_terrain
+    - Redraw into the tile's own source layer  @ref TileVisualManager._refresh_terrain_visual
+  else On a unit or object
+    - Damage over time  @ref EffectHandler._resolve_actor_damage
+      > Amount from EffectDamageResolver (base * multiplier, weaknesses, +/- variance).
+- Expire when rounds reach 0  @ref EffectExecutor.remove_effect
+- Effect definitions live in the per-effect handlers  @ref EffectHandler.get_propagation_config
+  > See Resources/Effects/Handlers/*Handler.gd and EffectRules (neutralize map, susceptible terrain, durations, thresholds).
+
+== end_turn | Ending a turn
+- End the turn  @ref BattleManager.end_turn
+  - Arm a lazy cinematic batch  @ref CinematicDirector.begin_batch
+  - Unit's own turn-end effects (poison, regen...)  @ref BattleManager._process_unit_turn_end_effects
+  - Per-handler turn-end hook  @ref EffectHandler.on_unit_turn_end
+  - Wait for beats, close batch  @ref CinematicDirector.end_batch
+- Emit turn_ended  @ref BattleManager.turn_ended
+par Reactions
+  - Queue advances to the next participant  @ref TurnQueue._on_turn_ended  #flow turn_order
+  - UI reacts  @ref BattleUI._on_turn_ended
+
+== battle_end | Win / loss
+- Checked after every resolved action  @ref BattleManager._check_for_battle_end
+  > Loss if no player is alive. Otherwise the current BattleWinCondition decides: DEFEAT_ALL, DEFEAT_ONE, PROTECT_ONE, REACH_LOCATION, SURVIVE.
+- Emit battle_ended(won)  @ref BattleManager.battle_ended
+- UI shows the result  @ref BattleUI._on_battle_end
+- Enter BATTLE_END and reset  @ref BattleManager.reset
+
+== cinematics | Cinematics (camera beats)
+> The CinematicDirector is purely reactive: gameplay code emits BattleEvents and the director turns them into queued camera "beats" (pan, zoom, letterbox). Gameplay never waits on a specific animation; it only calls wait_until_idle.
+- Listen to gameplay events  @ref CinematicDirector.setup
+  > BattleEvents.hp_changed, tile_effect_applied / tile_effect_removed, BattleManager.active_unit_changed.
+- A beat is queued  @ref CinematicDirector._enqueue
+- Beats play one at a time  @ref CinematicDirector._pump
+  > Lazily opens the sequence (letterbox + zoom) on the first beat.
+- Open a sequence  @ref CinematicDirector.begin_sequence
+- Close a sequence  @ref CinematicDirector.end_sequence
+- Batches (terrain turn, turn end)  @ref CinematicDirector.begin_batch
+  > Only open the letterbox if something actually happens.
+- Callers wait for everything to finish  @ref CinematicDirector.wait_until_idle
+
+== rendering | Rendering and z-order
+> Terrain layers use elevation * stride. Actors draw just below the lowest tile in front of them (the occlusion map), or above all terrain when nothing occludes them. Y-sort breaks ties inside a band. All z math lives in DepthOrder.
+- Occlusion map (which tiles hide which cells)  @ref BattleGrid.build_occlusion_map
+- Terrain layer z  @ref DepthOrder.terrain_z
+- Actor z (standing)  @ref DepthOrder.actor_z
+- Actor z (mid-step)  @ref DepthOrder.moving_actor_z
+- Tile effect sprite z  @ref DepthOrder.tile_effect_z
+- Highlight / arrow overlay z  @ref DepthOrder.overlay_z
+- Cursor z  @ref DepthOrder.cursor_z
+- Applies an actor's z  @ref BattleActor.update_z_index
+- Tile visuals refresh on any tile change  @ref TileVisualManager.refresh
+  > Effect light, terrain redraw (into the tile's source_layer only), occupancy dimming, force arrows.
+- Selection overlays  @ref HighlightManager.show_move_range
+  > Range (blue / red) and move path (green / gold / red) via the tint shader.
+
+== tests | Tests and the test harness
+- Unit test suites  @ref TestRunner.run_all
+  > Run Tests/TestRunner.tscn. Suites extend TestSuite and use TestSuite.new_unit / new_object (real scenes) and CameraDummy.
+- Randomized full-battle runs  @ref BattleTestRunner
+  > Sets battle_scene.test_scenario, plays turns with SyntheticPlayer, logs with BattleLogger, guards hangs with Watchdog.
+- Scenario spawn path  @ref battle_scene._spawn_from_scenario

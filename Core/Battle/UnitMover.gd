@@ -121,7 +121,10 @@ func _execute_sequence(actor, sequence: MovementSequence) -> bool:
 		# when this actor is such an object — it's already been relocated on the
 		# grid; we tween its world position alongside the object below.
 		var rider: BattleActor = _grid.move_actor(actor, from, step.cell)
-		actor.update_z_index()
+		# during the step, draw at the LOWER of the two cells' z so the actor
+		# doesn't pop in front of a wall before it has actually cleared it;
+		# the destination's own z is applied once the tween lands (below)
+		actor.z_index = DepthOrder.moving_actor_z(_grid, from, step.cell)
 		actor.set_facing_toward(from, step.cell)
 		if step.is_jump:
 			actor.play_jump()
@@ -153,6 +156,7 @@ func _execute_sequence(actor, sequence: MovementSequence) -> bool:
 		if rider != null:
 			tween.parallel().tween_property(rider, "global_position", _get_world_pos.call(rider.grid_position), duration)
 		await tween.finished
+		actor.update_z_index()
 		_camera.pan_to(target_pos)
 
 		_update_water_state(actor, step.cell)

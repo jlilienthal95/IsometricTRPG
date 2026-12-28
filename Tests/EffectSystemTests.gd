@@ -51,7 +51,9 @@ func _make_executor(grid: BattleGrid) -> EffectExecutor:
 func _make_mover(grid: BattleGrid) -> UnitMover:
 	var mover = UnitMover.new()
 	add_child(mover)
-	mover.setup(grid)
+	var camera = TestSuite.CameraDummy.new()
+	add_child(camera)
+	mover.setup(grid, null, func(_cell): return Vector2.ZERO, camera)
 	return mover
 
 func _test_apply_and_neutralize() -> void:
@@ -59,6 +61,10 @@ func _test_apply_and_neutralize() -> void:
 	add_child(grid)
 	var executor = _make_executor(grid)
 	var tile = grid.get_tile(Vector3i(1, 1, 0))
+	# handlers resolve on apply, and BURNING is put out at once on terrain outside
+	# EffectRules.SUSCEPTIBLE_TERRAIN (NORMAL included). Only the centre tile is
+	# wood, so the burn sticks without spreading to the neighbours.
+	tile.terrain_type = BattleTileData.TerrainType.WOOD
 
 	await executor.apply_effect(tile, EffectId.Id.BURNING, 3)
 	check(tile.has_effect(EffectId.Id.BURNING), "apply: tile stores burning")
@@ -135,16 +141,16 @@ func _test_object_effects() -> void:
 	var mover = _make_mover(grid)
 	var context = EffectContext.create(grid, mover, executor)
 
-	var object = BattleObject.new()
+	var object = TestSuite.new_object()
 	add_child(object)
-	object.setup(TestSuite.make_object_data(false, 100), Vector3i(0, 0, 0))
+	object.setup(TestSuite.make_object_data(false, 100), Vector3i(0, 0, 0), grid)
 	grid.place_object(object, Vector3i(0, 0, 0))
 
 	await executor.apply_effect(object, EffectId.Id.BURNING, 3)
 	check(object.has_effect(EffectId.Id.BURNING), "object: stores burning like a tile")
 	check_eq(grid.get_objects_with_effect(EffectId.Id.BURNING), [object], "object: registered in grid object index")
 
-	var hp_before = object.data.current_hp
+	var hp_before: int = object.data.current_hp
 	var inst = object.get_effect(EffectId.Id.BURNING)
 	await executor.process_tick(object, inst, context, false)
 	# exact expected range, not just "some damage happened": burning's
@@ -157,7 +163,7 @@ func _test_object_effects() -> void:
 	var variance := int(base_amount * EffectDamageResolver.VARIANCE_PERCENT)
 	var expected_min := base_amount - variance
 	var expected_max := base_amount
-	var actual_damage := hp_before - object.data.current_hp
+	var actual_damage: int = hp_before - object.data.current_hp
 	check(actual_damage >= expected_min and actual_damage <= expected_max,
 		"object: burning tick damage within exact expected variance range",
 		"expected [%d, %d], got %d (hp %d -> %d)" % [expected_min, expected_max, actual_damage, hp_before, object.data.current_hp])

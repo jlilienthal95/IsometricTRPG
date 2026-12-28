@@ -1,9 +1,6 @@
 class_name TileVisualManager
 extends Node
 
-const HIGHLIGHT_SCENE = preload("res://Scenes/Battle/HighlightTile.tscn")
-const TILE_TINT_SHADER = preload("res://Scenes/Battle/tile_tint.gdshader")
-
 # The single source of truth for per-effect tile colors — used by the effect
 # glow (_update_effect_light) AND the directional force arrows, so an effect
 # reads one color everywhere. Add an entry here to give an effect its color.
@@ -41,26 +38,12 @@ const COLOR_CYCLE_DURATION: float = 1.2
 
 var _terrain_layers: Node2D = null
 var _grid: BattleGrid = null
+# only used for highlight_z, so force arrows share the overlay z-tier order
+var _highlight_manager: HighlightManager = null
 
-# highlight overlays — cleared on selection change
-var _active_highlights: Array[Node2D] = []
-# move-path preview overlays — a separate layer so the previewed route can be
-# redrawn on every hover without disturbing the underlying range highlight
-var _active_path_highlights: Array[Node2D] = []
 # directional force arrows (wind/magnetics), keyed per cell like _effect_lights
 # so a tile refresh updates just its own arrow. Cell -> arrow Node2D.
 var _effect_direction_indicators: Dictionary = {}
-
-# preview colors — chosen to read on TOP of the blue range highlight (so not
-# blue). Applied via the tint shader, not modulate, so they actually show.
-const PATH_COLOR := Color(0.25, 1.0, 0.35, 0.9)			# route tiles — green
-const PATH_WAYPOINT_COLOR := Color(1.0, 0.8, 0.1, 0.98)	# waypoints — gold
-const PATH_INVALID_COLOR := Color(1.0, 0.15, 0.15, 0.9)	# route exceeds range — red
-
-# tint materials are built once and reused across the three route roles
-var _path_material: ShaderMaterial = null
-var _waypoint_material: ShaderMaterial = null
-var _invalid_material: ShaderMaterial = null
 
 # effect lights — one PointLight2D per affected tile
 # Vector3i -> PointLight2D
@@ -72,81 +55,10 @@ var _effect_tweens: Dictionary = {}
 # effect sprites — Vector3i -> Dictionary[EffectId.Id -> Node]
 var _effect_sprites: Dictionary = {}
 
-func setup(grid: BattleGrid, terrain_layers: Node2D) -> void:
+func setup(grid: BattleGrid, terrain_layers: Node2D, highlight_manager: HighlightManager) -> void:
 	_grid = grid
 	_terrain_layers = terrain_layers
-
-# =============================================================================
-# HIGHLIGHT (selection)
-# =============================================================================
-
-func show_move_range(cells: Dictionary, get_world_pos: Callable) -> void:
-	clear_highlights()
-	for cell in cells:
-		var highlight: Node2D = HIGHLIGHT_SCENE.instantiate()
-		add_child(highlight)
-		highlight.global_position = get_world_pos.call(cell)
-		highlight.z_index = _highlight_z(cell, 1)
-		if cells[cell] == false:
-			highlight.modulate = Color(1, 0, 0, 0.75)
-		_active_highlights.append(highlight)
-
-# z-index for a tile highlight. Normally terrain-level (below actors). But an
-# object-TOP tile sits under an object drawn at UNOCCLUDED_ACTOR_Z_INDEX, so its
-# highlight must clear the object instead of hiding behind it. `tier` stacks
-# range (1) < path (2) < arrows (3).
-func _highlight_z(cell: Vector3i, tier: int) -> int:
-	var tile := _grid.get_tile(cell)
-	if tile != null and tile.is_object_top:
-		return Constants.UNOCCLUDED_ACTOR_Z_INDEX + tier
-	return cell.z * Constants.Z_INDEX_LAYER_STRIDE + tier
-
-func clear_highlights() -> void:
-	for highlight in _active_highlights:
-		highlight.queue_free()
-	_active_highlights.clear()
-
-# Draws the previewed movement route on top of the range highlight: every tile
-# the unit will cross, with player-placed waypoints tinted distinctly, and the
-# whole route recolored when it overruns range. Cleared and redrawn per hover.
-func show_move_path(path_cells: Array, waypoint_cells: Array, get_world_pos: Callable, valid: bool = true) -> void:
-	clear_move_path()
-	_ensure_path_materials()
-	for cell in path_cells:
-		var highlight: Node2D = HIGHLIGHT_SCENE.instantiate()
-		add_child(highlight)
-		highlight.global_position = get_world_pos.call(cell)
-		highlight.z_index = _highlight_z(cell, 2)	# above the range highlight (tier 1)
-		# recolor via the tint shader on the sprite itself (modulate can't override
-		# the blue art); neutralize the scene's baked-in modulate so tint alpha wins
-		var sprite: CanvasItem = highlight.get_node("Sprite2D")
-		sprite.modulate = Color.WHITE
-		if not valid:
-			sprite.material = _invalid_material
-		elif waypoint_cells.has(cell):
-			sprite.material = _waypoint_material
-		else:
-			sprite.material = _path_material
-		_active_path_highlights.append(highlight)
-
-# builds the three reusable tint materials on first use
-func _ensure_path_materials() -> void:
-	if _path_material != null:
-		return
-	_path_material = _make_tint_material(PATH_COLOR)
-	_waypoint_material = _make_tint_material(PATH_WAYPOINT_COLOR)
-	_invalid_material = _make_tint_material(PATH_INVALID_COLOR)
-
-func _make_tint_material(color: Color) -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = TILE_TINT_SHADER
-	mat.set_shader_parameter("tint", color)
-	return mat
-
-func clear_move_path() -> void:
-	for highlight in _active_path_highlights:
-		highlight.queue_free()
-	_active_path_highlights.clear()
+	_highlight_manager = highlight_manager
 
 # =============================================================================
 # DIRECTIONAL FORCE INDICATORS (wind / magnetics)
@@ -182,7 +94,7 @@ func _refresh_direction_indicator(tile: BattleTileData) -> void:
 	# so nudge up by the tile origin offset to center the arrow on the diamond
 	arrow.global_position = from + Vector2(0, -(Constants.TILE_ORIGIN_OFFSET / 2))
 	arrow.rotation = (to - from).angle()	# heading unaffected by the vertical nudge
-	arrow.z_index = _highlight_z(cell, 3)	# above range (1) and path (2)
+	arrow.z_index = _highlight_manager.highlight_z(cell, HighlightManager.Tier.ARROW)
 	_effect_direction_indicators[cell] = arrow
 
 func _remove_direction_indicator(cell: Vector3i) -> void:
@@ -222,13 +134,6 @@ func _make_direction_arrow(color: Color) -> Node2D:
 
 	return arrow
 
-func clear() -> void:
-	# selection overlays only — force indicators (like effect lights) are
-	# persistent environmental visuals, cleared by their own effect's lifecycle,
-	# not by a change of selection
-	clear_highlights()
-	clear_move_path()
-
 # =============================================================================
 # EFFECT VISUALS
 # =============================================================================
@@ -246,16 +151,27 @@ func _refresh_tile_effect_visuals(tile: BattleTileData) -> void:
 		_update_effect_light(tile)
 		
 func _refresh_terrain_visual(tile: BattleTileData) -> void:
-	var layer = _grid.get_layer(tile.cell.z)
+	# restamp only into the layer the tile came from. A tile with no source layer
+	# has no terrain art to swap: object tops (drawn by the object's own sprite)
+	# and procedural/test tiles. Never fall back to _grid.get_layer(z). For an
+	# object top that writes a full terrain block into an empty cell, a floating
+	# cube over the object (a burning barrel top turned to ASH did exactly this).
+	# get_layer(z) is also the wrong layer when several share an elevation
+	# (Elevation3 vs Elevation3W_Bottom), so the tile would jump z bands.
+	var layer: TileMapLayer = tile.source_layer
 	if layer == null:
 		return
 	var cell_2d = Vector2i(tile.cell.x, tile.cell.y)
+	var source_id := tile.atlas_source_id
+	var coords := tile.atlas_coords
 	if TERRAIN_CONVERSION_TILES.has(tile.terrain_type):
-		var coords = TERRAIN_CONVERSION_TILES[tile.terrain_type]
-		layer.set_cell(cell_2d, coords[0], coords[1])
-	else:
-		# restore original tile
-		layer.set_cell(cell_2d, tile.atlas_source_id, tile.atlas_coords)
+		source_id = TERRAIN_CONVERSION_TILES[tile.terrain_type][0]
+		coords = TERRAIN_CONVERSION_TILES[tile.terrain_type][1]
+	# refresh() runs on every occupancy change, so skip the write when the
+	# layer already shows this tile
+	if layer.get_cell_source_id(cell_2d) == source_id and layer.get_cell_atlas_coords(cell_2d) == coords:
+		return
+	layer.set_cell(cell_2d, source_id, coords)
 		
 func _refresh_tile_occupancy(tile: BattleTileData) -> void:
 	if not _effect_sprites.has(tile.cell):
@@ -330,7 +246,7 @@ func _create_light(cell: Vector3i) -> PointLight2D:
 	light.texture_scale = LIGHT_SCALE
 	light.energy = PULSE_ENERGY_MIN
 	light.blend_mode = Light2D.BLEND_MODE_ADD
-	light.z_index = cell.z * 4
+	light.z_index = DepthOrder.light_z(cell)
 	add_child(light)
 	return light
 
@@ -370,13 +286,9 @@ func play_effect_apply_animation(tile: BattleTileData, effect_id: EffectId.Id) -
 	# one z-slot below where an actor standing here would draw (Constants.
 	# UNOCCLUDED_ACTOR_Z_INDEX / BattleActor.update_z_index use +3 / -1 for
 	# actors themselves) — a tile effect should sit under, not on top of, a
-	# unit or object occupying the same tile
-	var occluders = _grid.occlusion_map.get(tile.cell, [])
-	if occluders.is_empty():
-		scene.z_index = Constants.MAX_ELEVATION * Constants.Z_INDEX_LAYER_STRIDE + 2
-	else:
-		var lowest_occluder = occluders[occluders.size() - 1]
-		scene.z_index = lowest_occluder.z * Constants.Z_INDEX_LAYER_STRIDE - 2
+	# unit or object occupying the same tile. The exception is an object's top
+	# tile: the surface IS the object sprite, so the effect has to draw above it.
+	scene.z_index = DepthOrder.tile_effect_z(_grid, tile.cell)
 	if not _effect_sprites.has(tile.cell):
 		_effect_sprites[tile.cell] = {}
 	_effect_sprites[tile.cell][effect_id] = scene

@@ -57,6 +57,7 @@ func create_tile(c: Vector2i, tilemap: TileMapLayer, elevation: int) -> BattleTi
 		tile.is_walkable = tile_data.get_custom_data("is_walkable")
 		tile.atlas_source_id = tilemap.get_cell_source_id(c)
 		tile.atlas_coords = tilemap.get_cell_atlas_coords(c)
+		tile.source_layer = tilemap
 		return tile
 
 # registers a single tile in the logical grid. Public so tests and future

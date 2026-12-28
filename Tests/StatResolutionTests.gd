@@ -43,12 +43,12 @@ func _test_stat_pipeline_step_by_step() -> void:
 
 	# every intermediate output asserted independently — not just "it has stats"
 	check_eq(data.current_lvl, 1, "resolve: level derived from exp")
-	check_eq(data.max_hp, int(100 * 1.2), "resolve: max_hp = base * job hp_modifier")
+	check_eq(data.max_hp, int(100 * 1.2 + 1 * Constants.UNIT_HP_PER_LEVEL), "resolve: max_hp = base*mod + lvl*hp growth")
 	check_eq(data.current_hp, data.max_hp, "resolve: current_hp initialized to max_hp")
-	check_eq(data.max_mp, int(20 * 0.8), "resolve: max_mp = base * job mp_modifier")
+	check_eq(data.max_mp, int(20 * 0.8 + 1 * Constants.UNIT_MP_PER_LEVEL), "resolve: max_mp = base*mod + lvl*mp growth")
 	check_eq(data.current_mp, data.max_mp, "resolve: current_mp initialized to max_mp")
-	check_eq(data.attack, int((10 * 1.5) + (1 * 1.3)), "resolve: attack = base*mod + lvl*1.3")
-	check_eq(data.defense, int(10 * 2.0), "resolve: defense = base * job defense_modifier")
+	check_eq(data.attack, int((10 * 1.5) + (1 * Constants.UNIT_ATTACK_PER_LEVEL)), "resolve: attack = base*mod + lvl*attack growth")
+	check_eq(data.defense, int(10 * 2.0 + 1 * Constants.UNIT_DEFENSE_PER_LEVEL), "resolve: defense = base*mod + lvl*defense growth")
 	check_eq(data.move_range, 3 + 2, "resolve: move_range = base + flat job bonus")
 	check_eq(data.jump_height, 2 + 1, "resolve: jump_height = base + flat job bonus")
 	# authored inputs untouched — resource data integrity
@@ -60,7 +60,7 @@ func _test_no_job_defaults() -> void:
 	data.base_max_hp = 50
 	data.base_move_range = 3
 	data.resolve()
-	check_eq(data.max_hp, 50, "no job: hp modifier defaults to 1.0")
+	check_eq(data.max_hp, int(50 * 1.0 + data.current_lvl * Constants.UNIT_HP_PER_LEVEL), "no job: hp modifier defaults to 1.0")
 	check_eq(data.move_range, 3, "no job: move bonus defaults to 0")
 	check_eq(data.speed, JobData.SpeedRank.NORMAL, "no job: speed defaults to NORMAL")
 

@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArchMap</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --panel2: #f0f2f5; --line: #dde1e7; --line2: #c9ced6;
+  --text: #1d2330; --dim: #5d6675; --faint: #8b93a1;
+  --flow: #7048e8; --flow-bg: #f1ecff; --fn: #1c6dd0; --fn-bg: #e8f1fc;
+  --cls: #0b8a7a; --cls-bg: #e3f6f3; --sig: #b56a00; --sig-bg: #fff3df;
+  --loop: #2b9348; --if: #d9480f; --else: #c2255c; --par: #5f3dc4; --await: #0c8599;
+  --warn: #e03131; --warn-bg: #fff0f0; --sel: #ffd43b;
+  --code: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 2px 8px rgba(20,30,50,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c; --panel: #1b1f26; --panel2: #222731; --line: #2d333e; --line2: #3a4150;
+    --text: #e3e7ee; --dim: #a3acba; --faint: #6f7887;
+    --flow: #a48bff; --flow-bg: #2a2340; --fn: #6aa8ff; --fn-bg: #1d2a3d;
+    --cls: #3fd0b9; --cls-bg: #173230; --sig: #f2b14c; --sig-bg: #352a18;
+    --loop: #5bd17a; --if: #ff8a50; --else: #ff6b9a; --par: #a48bff; --await: #4fd1e3;
+    --warn: #ff6b6b; --warn-bg: #3a1f22; --sel: #ffd43b;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 2px 8px rgba(0,0,0,.25);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+button { font: inherit; color: inherit; }
+a { color: inherit; }
+.app { display: grid; grid-template-rows: 48px 1fr; grid-template-columns: 270px 1fr 330px; height: 100vh; }
+.app.no-inspector { grid-template-columns: 270px 1fr 0; }
+.app.no-inspector .insp, .app.no-side .side { display: none; }
+.side { grid-column: 1; grid-row: 2; } .main { grid-column: 2; grid-row: 2; } .insp { grid-column: 3; grid-row: 2; }
+.app.no-side { grid-template-columns: 0 1fr 330px; }
+.app.no-side.no-inspector { grid-template-columns: 0 1fr 0; }
+@media (max-width: 1150px) { .app { grid-template-columns: 230px 1fr 280px; } .app.no-inspector { grid-template-columns: 230px 1fr 0; } .app.no-side { grid-template-columns: 0 1fr 280px; } }
+@media (max-width: 900px) { .brand small, .meta#gen, .search .kbd { display: none; } .main { padding: 0 14px 80px; } .card, .branch .card, .group.par > .parbody .card { width: 100%; } .branch { min-width: 0; flex: 1 1 100%; } }
+
+/* ---------- top bar ---------- */
+.top { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  background: var(--panel); border-bottom: 1px solid var(--line); z-index: 5; }
+.brand { font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
+.brand small { font-weight: 500; color: var(--faint); margin-left: 6px; }
+.navbtn { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; width: 30px; height: 28px; cursor: pointer; color: var(--dim); }
+.navbtn:hover { background: var(--panel2); color: var(--text); }
+.search { position: relative; flex: 1; max-width: 620px; margin: 0 auto; }
+.search input { width: 100%; height: 32px; border-radius: 8px; border: 1px solid var(--line2); background: var(--panel2);
+  color: var(--text); padding: 0 12px 0 32px; font-size: 13.5px; outline: none; }
+.search input:focus { border-color: var(--fn); background: var(--panel); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fn) 18%, transparent); }
+.search .icon { position: absolute; left: 10px; top: 7px; color: var(--faint); pointer-events: none; }
+.search .kbd { position: absolute; right: 8px; top: 7px; font-size: 11px; color: var(--faint); border: 1px solid var(--line2); border-radius: 4px; padding: 0 5px; pointer-events: none; }
+.results { position: absolute; top: 38px; left: 0; right: 0; max-height: 70vh; overflow: auto; background: var(--panel);
+  border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.22); display: none; padding: 4px; }
+.results.open { display: block; }
+.res { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.res.active, .res:hover { background: var(--panel2); }
+.res .nm { font-family: var(--code); font-size: 12.5px; white-space: nowrap; }
+.res .sub { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.res mark { background: color-mix(in srgb, var(--sel) 55%, transparent); color: inherit; border-radius: 2px; }
+.meta { color: var(--faint); font-size: 11.5px; white-space: nowrap; }
+.warnpill { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 1px 8px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+
+/* ---------- badges ---------- */
+.b { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; border-radius: 4px; padding: 1px 5px; line-height: 1.5; vertical-align: 1px; }
+.b.flow { color: var(--flow); background: var(--flow-bg); }
+.b.fn { color: var(--fn); background: var(--fn-bg); }
+.b.class, .b.script, .b.inner { color: var(--cls); background: var(--cls-bg); }
+.b.signal { color: var(--sig); background: var(--sig-bg); }
+.b.step { color: var(--dim); background: var(--panel2); }
+.b.stale { color: var(--warn); background: var(--warn-bg); }
+.b.auto { color: var(--sig); background: var(--sig-bg); }
+.b.plain { color: var(--dim); background: var(--panel2); }
+
+/* ---------- sidebar ---------- */
+.side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.tabs { display: flex; border-bottom: 1px solid var(--line); }
+.tab { flex: 1; padding: 9px 0; text-align: center; cursor: pointer; color: var(--dim); font-weight: 600; border-bottom: 2px solid transparent; }
+.tab.on { color: var(--text); border-bottom-color: var(--fn); }
+.sidefilter { margin: 8px; height: 28px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 0 8px; outline: none; }
+.tree { overflow: auto; flex: 1; padding: 2px 4px 20px; }
+.tn { display: flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tn:hover { background: var(--panel2); }
+.tn.cur { background: var(--fn-bg); color: var(--fn); font-weight: 600; }
+.tn .tw { width: 16px; flex: none; color: var(--dim); font-size: 11px; text-align: center; border-radius: 3px; }
+.tn .tw:hover { background: var(--line); }
+.tn .lbl { overflow: hidden; text-overflow: ellipsis; }
+.tn.code .lbl { font-family: var(--code); font-size: 12px; }
+.tn .cnt { margin-left: auto; color: var(--faint); font-size: 11px; padding-left: 6px; }
+.tchildren { margin-left: 12px; border-left: 1px solid var(--line); padding-left: 2px; }
+
+/* ---------- main ---------- */
+.main { overflow: auto; min-width: 0; padding: 0 28px 80px; }
+.crumbs { position: sticky; top: 0; background: var(--bg); padding: 12px 0 8px; display: flex; flex-wrap: wrap; gap: 2px; align-items: center; z-index: 3; font-size: 12.5px; }
+.crumb { cursor: pointer; color: var(--dim); padding: 1px 6px; border-radius: 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb:hover { background: var(--panel2); color: var(--text); }
+.crumb.last { color: var(--text); font-weight: 600; cursor: default; }
+.crumbsep { color: var(--faint); }
+h1.title { font-size: 22px; margin: 6px 0 4px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+h1.title code { font-family: var(--code); font-size: 19px; }
+.desc { color: var(--dim); max-width: 860px; margin: 4px 0 14px; white-space: pre-wrap; }
+.loc { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; word-break: break-all; font-family: var(--code); font-size: 12px; color: var(--faint); }
+.loc button, .linkbtn { border: 1px solid var(--line); background: var(--panel); border-radius: 5px; padding: 1px 7px; cursor: pointer; font-size: 11.5px; color: var(--dim); text-decoration: none; }
+.loc button:hover, .linkbtn:hover { color: var(--text); background: var(--panel2); }
+.hint { color: var(--faint); font-size: 12px; margin: 0 0 14px; }
+
+/* ---------- flow diagram ---------- */
+.flow { display: flex; flex-direction: column; align-items: flex-start; max-width: 980px; }
+.arrow { width: 2px; height: 16px; background: var(--line2); margin-left: 26px; position: relative; flex: none; }
+.arrow::after { content: ""; position: absolute; bottom: -1px; left: -4px; border: 5px solid transparent; border-top-color: var(--line2); border-bottom: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px 9px; box-shadow: var(--shadow);
+  cursor: pointer; width: 600px; max-width: 100%; position: relative; user-select: none; transition: border-color .1s; }
+.card:hover { border-color: var(--line2); }
+.card.sel { border-color: var(--sel); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sel) 45%, transparent), var(--shadow); }
+.card.drill { border-left: 4px solid var(--flow); }
+.card.broken { border-color: var(--warn); }
+.card .lab { font-weight: 600; font-size: 13.5px; display: flex; gap: 8px; align-items: center; }
+.card .lab .go { margin-left: auto; font-size: 11px; color: var(--flow); font-weight: 600; white-space: nowrap; }
+.card .cd { color: var(--dim); margin-top: 2px; font-size: 12.5px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chip { font-family: var(--code); font-size: 11.5px; border-radius: 5px; padding: 1px 6px; cursor: pointer; border: 1px solid transparent; }
+.chip.fn { background: var(--fn-bg); color: var(--fn); }
+.chip.class { background: var(--cls-bg); color: var(--cls); }
+.chip.signal { background: var(--sig-bg); color: var(--sig); }
+.chip.flow { background: var(--flow-bg); color: var(--flow); font-family: inherit; font-weight: 600; }
+.chip.bad { background: var(--warn-bg); color: var(--warn); text-decoration: line-through; }
+.chip:hover { border-color: currentColor; }
+.substeps { margin: 8px 0 0 2px; padding: 0; list-style: none; border-left: 2px solid var(--line); }
+.substeps li { padding: 3px 0 3px 10px; position: relative; }
+.substeps li .sl { font-weight: 500; }
+.substeps li .sd { color: var(--dim); font-size: 12px; }
+.substeps li:hover { background: var(--panel2); border-radius: 4px; }
+.group { border-radius: 12px; padding: 10px 14px 12px; position: relative; max-width: 100%; }
+.group > .gh { font-size: 11.5px; font-weight: 700; letter-spacing: .3px; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; }
+.group.loop { border: 2px dashed color-mix(in srgb, var(--loop) 55%, transparent); background: color-mix(in srgb, var(--loop) 5%, transparent); }
+.group.loop > .gh { color: var(--loop); }
+.group.par { border: 1px solid color-mix(in srgb, var(--par) 40%, transparent); background: color-mix(in srgb, var(--par) 5%, transparent); }
+.group.par > .gh { color: var(--par); }
+.group.par > .parbody { display: flex; flex-wrap: wrap; gap: 8px; }
+.group.par > .parbody .card { width: 290px; }
+.branches { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; }
+.branch { border-radius: 12px; padding: 8px 12px 12px; border-top: 3px solid var(--if); background: color-mix(in srgb, var(--if) 5%, transparent); min-width: 260px; }
+.branch.else { border-top-color: var(--else); background: color-mix(in srgb, var(--else) 5%, transparent); }
+.branch > .gh { font-size: 11.5px; font-weight: 700; margin-bottom: 8px; color: var(--if); }
+.branch.else > .gh { color: var(--else); }
+.branches { width: 100%; max-width: 1100px; }
+.branch { flex: 1 1 300px; min-width: 260px; max-width: 620px; }
+.branch .card { width: 100%; }
+
+/* ---------- function body ---------- */
+.fnhead code { font-family: var(--code); }
+.params { color: var(--dim); font-family: var(--code); font-size: 13px; font-weight: 400; }
+.body { font-family: var(--code); font-size: 12.5px; max-width: 1100px; }
+.st { padding: 2px 8px; border-radius: 5px; white-space: pre-wrap; word-break: break-word; position: relative; }
+.st:hover { background: var(--panel2); }
+.st .ln { color: var(--faint); font-size: 10.5px; display: inline-block; width: 36px; user-select: none; text-align: right; margin-right: 8px; }
+.st.minor { color: var(--faint); }
+.st.ret { color: var(--if); }
+.st.sel { background: color-mix(in srgb, var(--sel) 30%, transparent); }
+.call { color: var(--fn); background: var(--fn-bg); border-radius: 4px; padding: 0 2px; cursor: pointer; font-weight: 600; }
+.call.prob { background: transparent; border-bottom: 1px dashed var(--fn); font-weight: 500; }
+.call:hover { outline: 1px solid var(--fn); }
+.call sup { font-size: 9px; color: var(--faint); margin-left: 1px; }
+.sgtag { font-family: -apple-system, sans-serif; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 5px; margin-left: 8px; cursor: pointer; text-transform: uppercase; }
+.sgtag.emit { background: var(--sig-bg); color: var(--sig); }
+.sgtag.await { background: color-mix(in srgb, var(--await) 15%, transparent); color: var(--await); }
+.sgtag.connect { background: var(--panel2); color: var(--dim); }
+.blk { margin: 2px 0; border-radius: 6px; }
+.blk > .bh { padding: 2px 8px; border-radius: 5px; font-weight: 600; cursor: pointer; white-space: pre-wrap; }
+.blk > .bh:hover { background: var(--panel2); }
+.blk > .bh .tog { display: inline-block; width: 12px; color: var(--faint); font-size: 10px; }
+.blk > .bb { margin-left: 22px; padding-left: 8px; border-left: 2px solid var(--line2); }
+.blk.closed > .bb { display: none; }
+.blk.k-if > .bh, .blk.k-elif > .bh { color: var(--if); } .blk.k-if > .bb, .blk.k-elif > .bb { border-left-color: color-mix(in srgb, var(--if) 50%, transparent); }
+.blk.k-else > .bh { color: var(--else); } .blk.k-else > .bb { border-left-color: color-mix(in srgb, var(--else) 50%, transparent); }
+.blk.k-for > .bh, .blk.k-while > .bh { color: var(--loop); } .blk.k-for > .bb, .blk.k-while > .bb { border-left-color: color-mix(in srgb, var(--loop) 50%, transparent); }
+.blk.k-match > .bh, .blk.k-case > .bh { color: var(--par); } .blk.k-match > .bb, .blk.k-case > .bb { border-left-color: color-mix(in srgb, var(--par) 45%, transparent); }
+.blk.k-lambda > .bh { color: var(--await); }
+.note { font-family: -apple-system, sans-serif; color: var(--faint); font-style: italic; font-size: 12px; padding: 4px 8px 0 52px; white-space: pre-wrap; }
+.collapsed { color: var(--faint); font-size: 11.5px; padding: 1px 8px 1px 52px; cursor: pointer; font-family: -apple-system, sans-serif; }
+.collapsed:hover { color: var(--text); }
+.toolbar { display: flex; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
+.toolbar label { display: inline-flex; gap: 5px; align-items: center; color: var(--dim); font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer; background: var(--panel); }
+
+/* ---------- class / lists ---------- */
+.section { margin: 18px 0 6px; font-size: 11.5px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .5px; display: flex; gap: 6px; align-items: center; }
+.list { display: flex; flex-direction: column; gap: 1px; max-width: 980px; }
+.li { display: flex; gap: 10px; align-items: baseline; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.li:hover { background: var(--panel2); }
+.li.sel { background: color-mix(in srgb, var(--sel) 25%, transparent); }
+.li .nm { font-family: var(--code); font-size: 12.5px; white-space: nowrap; }
+.li .ty { font-family: var(--code); font-size: 12px; color: var(--cls); white-space: nowrap; }
+.li .dd { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.uml { border: 1px solid var(--line2); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); max-width: 980px; overflow: hidden; }
+.uml .uh { padding: 10px 14px; background: var(--cls-bg); border-bottom: 1px solid var(--line); }
+.uml .uh .cn { font-family: var(--code); font-size: 16px; font-weight: 700; color: var(--cls); }
+.uml .us { padding: 6px 6px 8px; border-bottom: 1px solid var(--line); }
+.uml .us:last-child { border-bottom: 0; }
+.uml .ust { font-size: 10.5px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .5px; padding: 2px 8px; }
+.chiprow { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* ---------- inspector ---------- */
+.insp { background: var(--panel); border-left: 1px solid var(--line); overflow: auto; padding: 14px 14px 60px; min-width: 0; }
+.insp h3 { margin: 4px 0 2px; font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.insp h3 code { font-family: var(--code); font-size: 13px; word-break: break-all; }
+.insp .d { color: var(--dim); white-space: pre-wrap; font-size: 12.5px; margin: 6px 0; }
+.insp .k { font-size: 10.5px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .5px; margin: 14px 0 4px; }
+.insp .row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.insp .row { display: flex; gap: 6px; align-items: baseline; padding: 2px 6px; border-radius: 5px; cursor: pointer; font-family: var(--code); font-size: 12px; }
+.insp .row:hover { background: var(--panel2); }
+.insp .row .why { font-family: -apple-system, sans-serif; color: var(--faint); font-size: 11px; margin-left: auto; white-space: nowrap; }
+.insp .open { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--line2); background: var(--panel2); border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-block; }
+.btn.primary { background: var(--fn); border-color: var(--fn); color: #fff; }
+.btn:hover { filter: brightness(1.05); }
+.empty { color: var(--faint); font-size: 12px; padding: 2px 6px; }
+.help { color: var(--dim); font-size: 12.5px; }
+.help kbd { font-family: var(--code); font-size: 11px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel2); }
+.help ul { padding-left: 18px; margin: 6px 0; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 12.5px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+.toast.on { opacity: .92; }
+.flash { animation: flash 1.4s ease-out; }
+@keyframes flash { 0% { box-shadow: 0 0 0 4px var(--sel); } 100% { box-shadow: var(--shadow); } }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="top">
+    <button class="navbtn" title="Toggle sidebar (S)" onclick="toggleSide()">☰</button>
+    <div class="brand">ArchMap<small id="proj"></small></div>
+    <button class="navbtn" title="Back (Alt+←)" onclick="history.back()">←</button>
+    <button class="navbtn" title="Forward (Alt+→)" onclick="history.forward()">→</button>
+    <button class="navbtn" title="Home: battle lifecycle (H)" onclick="go('flow','battle',{reset:true})">⌂</button>
+    <div class="search">
+      <span class="icon">⌕</span>
+      <input id="q" placeholder="Search flows, classes, functions, signals…   e.g. place_object, burning, TurnQueue" autocomplete="off" spellcheck="false">
+      <span class="kbd">/</span>
+      <div class="results" id="results"></div>
+    </div>
+    <span class="warnpill" id="warnpill" style="display:none" onclick="go('problems','all')"></span>
+    <span class="meta" id="gen"></span>
+    <button class="navbtn" title="Toggle inspector (I)" onclick="toggleInspector()">▤</button>
+  </div>
+  <div class="side">
+    <div class="tabs">
+      <div class="tab on" data-tab="flows" onclick="setTab('flows')">Flows</div>
+      <div class="tab" data-tab="code" onclick="setTab('code')">Code</div>
+    </div>
+    <input class="sidefilter" id="sidefilter" placeholder="Filter…" autocomplete="off">
+    <div class="tree" id="tree"></div>
+  </div>
+  <div class="main" id="main"></div>
+  <div class="insp" id="insp"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const DATA = /*__ARCHMAP_DATA__*/null;
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const F = DATA.funcs, C = DATA.classes, S = DATA.signals, FL = DATA.flows;
+
+// =========================================================================
+// navigation: hash routes  #/flow/id  #/fn/Class.f  #/class/C  #/signal/C.s
+// The trail (breadcrumbs) records how you drilled down; jumping somewhere via
+// search or the sidebar starts a fresh trail from the battle overview.
+// =========================================================================
+let trail = [];          // [{kind,id}]
+let pendingReset = false;
+let selected = null;     // {kind,id,extra}
+let sideTab = "flows";
+
+function go(kind, id, opts = {}) {
+  if (opts.reset) pendingReset = true;
+  const h = `#/${kind}/${encodeURIComponent(id)}` + (opts.focus ? `?focus=${encodeURIComponent(opts.focus)}` : "");
+  if (location.hash === h) render(); else location.hash = h;
+}
+function parseHash() {
+  const m = location.hash.match(/^#\/(\w+)\/([^?]*)(?:\?focus=(.*))?$/);
+  if (!m) return { kind: "flow", id: "battle" };
+  return { kind: m[1], id: decodeURIComponent(m[2]), focus: m[3] ? decodeURIComponent(m[3]) : null };
+}
+function updateTrail(cur) {
+  const i = trail.findIndex(t => t.kind === cur.kind && t.id === cur.id);
+  if (pendingReset) {
+    trail = (cur.kind === "flow" && cur.id === "battle") ? [cur] : [{ kind: "flow", id: "battle" }, cur];
+    pendingReset = false;
+  } else if (i >= 0) trail = trail.slice(0, i + 1);
+  else trail.push(cur);
+  if (trail.length > 14) trail = trail.slice(-14);
+}
+window.addEventListener("hashchange", render);
+
+function labelOf(kind, id) {
+  if (kind === "flow") return FL[id]?.title || id;
+  if (kind === "fn") return id.split(".").slice(-2).join(".");
+  if (kind === "problems") return "Problems";
+  return id;
+}
+
+// =========================================================================
+// rendering entry
+// =========================================================================
+function render() {
+  const cur = parseHash();
+  updateTrail({ kind: cur.kind, id: cur.id });
+  selected = null;
+  const main = $("#main");
+  main.innerHTML = crumbsHTML();
+  const view = document.createElement("div");
+  main.appendChild(view);
+  if (cur.kind === "flow" && FL[cur.id]) renderFlow(view, FL[cur.id], cur.focus);
+  else if (cur.kind === "fn" && F[cur.id]) renderFn(view, F[cur.id], cur.focus);
+  else if (cur.kind === "class" && C[cur.id]) renderClass(view, C[cur.id]);
+  else if (cur.kind === "signal" && S[cur.id]) renderSignal(view, S[cur.id]);
+  else if (cur.kind === "problems") renderProblems(view);
+  else view.innerHTML = `<h1 class="title">Not found</h1><p class="desc">${esc(cur.kind)} “${esc(cur.id)}” isn't in this map. It may have been renamed. Rebuild with <code>python3 Tools/ArchMap/build_archmap.py</code>.</p>`;
+  main.scrollTop = 0;
+  showInspector(cur.kind, cur.id);
+  renderTree();
+  document.title = `${labelOf(cur.kind, cur.id)} · ArchMap`;
+  if (cur.focus) setTimeout(() => {
+    const el = document.querySelector(`[data-focus="${CSS.escape(cur.focus)}"]`);
+    if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); }
+  }, 30);
+}
+function crumbsHTML() {
+  return `<div class="crumbs">` + trail.map((t, i) => {
+    const last = i === trail.length - 1;
+    return (i ? `<span class="crumbsep">›</span>` : "") +
+      `<span class="crumb ${last ? "last" : ""}" ${last ? "" : `onclick="go('${t.kind}','${esc(t.id)}')"`}>${kindDot(t.kind)}${esc(labelOf(t.kind, t.id))}</span>`;
+  }).join("") + `</div>`;
+}
+function kindDot(kind) {
+  const col = { flow: "var(--flow)", fn: "var(--fn)", class: "var(--cls)", signal: "var(--sig)" }[kind] || "var(--faint)";
+  return `<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${col};margin-right:5px;vertical-align:1px"></span>`;
+}
+
+// =========================================================================
+// FLOW VIEW: hand-written diagram; double-click drills down
+// =========================================================================
+function renderFlow(view, flow, focus) {
+  view.innerHTML = `<h1 class="title"><span class="b flow">flow</span>${esc(flow.title)}</h1>
+    ${flow.desc ? `<div class="desc">${esc(flow.desc)}</div>` : ""}
+    <div class="hint">Click a step to inspect it · double-click to drill in (purple edge = has its own diagram) · double-click a code chip to open that function</div>`;
+  const box = document.createElement("div");
+  box.className = "flow";
+  renderSteps(box, flow.steps, flow.id, "s");
+  view.appendChild(box);
+}
+function renderSteps(container, steps, flowId, path) {
+  let first = true;
+  for (let i = 0; i < steps.length; i++) {
+    const n = steps[i];
+    if (!first) container.insertAdjacentHTML("beforeend", `<div class="arrow"></div>`);
+    first = false;
+    const p = `${path}.${i}`;
+    if (n.kind === "if") {
+      // gather the if + following else siblings into one side-by-side branch row
+      const row = document.createElement("div");
+      row.className = "branches";
+      let j = i;
+      do {
+        const br = steps[j];
+        const b = document.createElement("div");
+        b.className = "branch" + (br.kind === "else" ? " else" : "");
+        b.innerHTML = `<div class="gh">${br.kind === "else" ? "ELSE" : "IF"} · ${esc(br.label)}</div>`;
+        const inner = document.createElement("div"); inner.className = "flow";
+        renderSteps(inner, br.children, flowId, `${path}.${j}`);
+        b.appendChild(inner); row.appendChild(b);
+        j++;
+      } while (j < steps.length && steps[j].kind === "else");
+      container.appendChild(row);
+      i = j - 1;
+    } else if (n.kind === "loop" || n.kind === "par") {
+      const g = document.createElement("div");
+      g.className = "group " + n.kind;
+      g.innerHTML = `<div class="gh">${n.kind === "loop" ? "↻ LOOP" : "∥ TOGETHER"} · ${esc(n.label)}</div>`;
+      const inner = document.createElement("div");
+      inner.className = n.kind === "par" ? "parbody" : "flow";
+      if (n.kind === "par") n.children.forEach((c, k) => inner.appendChild(stepCard(c, flowId, `${p}.${k}`)));
+      else renderSteps(inner, n.children, flowId, p);
+      g.appendChild(inner); container.appendChild(g);
+    } else if (n.kind === "else") {
+      // stray else (no preceding if): render like a branch
+      const b = document.createElement("div"); b.className = "branch else";
+      b.innerHTML = `<div class="gh">ELSE · ${esc(n.label)}</div>`;
+      const inner = document.createElement("div"); inner.className = "flow";
+      renderSteps(inner, n.children, flowId, p); b.appendChild(inner); container.appendChild(b);
+    } else {
+      container.appendChild(stepCard(n, flowId, p));
+    }
+  }
+}
+function stepCard(n, flowId, path) {
+  const el = document.createElement("div");
+  const drill = !!n.flow;
+  el.className = "card" + (drill ? " drill" : "") + (n.broken ? " broken" : "");
+  el.dataset.focus = n.label;
+  const chips = [
+    ...n.refs.map(r => refChip(r, (n.broken || []).includes(r))),
+    drill ? `<span class="chip flow" data-flow="${esc(n.flow)}">◆ ${esc(FL[n.flow]?.title || n.flow)}</span>` : ""
+  ].join("");
+  const subs = n.children.length ? `<ul class="substeps">${n.children.map((c, k) =>
+      `<li data-sub="${k}"><span class="sl">${esc(c.label)}</span>${c.refs.length ? " " + c.refs.map(r => refChip(r, (c.broken || []).includes(r))).join(" ") : ""}${c.flow ? ` <span class="chip flow" data-flow="${esc(c.flow)}">◆ ${esc(FL[c.flow]?.title || c.flow)}</span>` : ""}${c.desc ? `<div class="sd">${esc(c.desc)}</div>` : ""}</li>`).join("")}</ul>` : "";
+  el.innerHTML = `<div class="lab">${esc(n.label)}${n.stale ? ` <span class="b stale" title="Code under this step changed since it was last reviewed">stale</span>` : ""}${drill ? `<span class="go">drill in ›</span>` : ""}</div>
+    ${n.desc ? `<div class="cd">${esc(n.desc)}</div>` : ""}
+    ${chips ? `<div class="chips">${chips}</div>` : ""}${subs}`;
+  el.addEventListener("click", e => {
+    e.stopPropagation();
+    const sub = e.target.closest("[data-sub]");
+    const item = sub ? n.children[+sub.dataset.sub] : n;
+    if (chipClick(e)) return;
+    selectEl(el); setSelected({ kind: "step", step: item, flowId });
+  });
+  el.addEventListener("dblclick", e => {
+    e.stopPropagation();
+    if (chipDbl(e)) return;
+    const sub = e.target.closest("[data-sub]");
+    const item = sub ? n.children[+sub.dataset.sub] : n;
+    drillStep(item);
+  });
+  return el;
+}
+function drillStep(n) {
+  if (n.flow && FL[n.flow]) return go("flow", n.flow);
+  const r = n.refs.find(r => F[r] || C[r] || S[r]);
+  if (r) return openRef(r);
+  toast("This step has no diagram or code link");
+}
+function refChip(r, bad) {
+  const kind = F[r] ? "fn" : C[r] ? "class" : S[r] ? "signal" : "bad";
+  const text = kind === "fn" ? r.split(".").slice(-2).join(".") + "()" : r;
+  return `<span class="chip ${bad || kind === "bad" ? "bad" : kind}" data-ref="${esc(r)}" title="${bad ? "Unknown reference: renamed or removed?" : "Double-click to open"}">${esc(text)}</span>`;
+}
+function openRef(r) {
+  if (F[r]) go("fn", r); else if (C[r]) go("class", r); else if (S[r]) go("signal", r);
+}
+function chipClick(e) {
+  const c = e.target.closest("[data-ref],[data-flow]");
+  if (!c) return false;
+  if (c.dataset.ref) setSelected(refToSel(c.dataset.ref));
+  else setSelected({ kind: "flow", id: c.dataset.flow });
+  return true;
+}
+function chipDbl(e) {
+  const c = e.target.closest("[data-ref],[data-flow]");
+  if (!c) return false;
+  if (c.dataset.ref) openRef(c.dataset.ref); else go("flow", c.dataset.flow);
+  return true;
+}
+function refToSel(r) {
+  if (F[r]) return { kind: "fn", id: r };
+  if (C[r]) return { kind: "class", id: r };
+  if (S[r]) return { kind: "signal", id: r };
+  return { kind: "missing", id: r };
+}
+function selectEl(el) {
+  document.querySelectorAll(".sel").forEach(x => x.classList.remove("sel"));
+  el.classList.add("sel");
+}
+
+// =========================================================================
+// FUNCTION VIEW: generated from code: control flow + linked calls
+// =========================================================================
+let showMinor = false;
+function renderFn(view, f, focus) {
+  const cls = C[f.cls];
+  view.innerHTML = `<h1 class="title fnhead"><span class="b fn">${f.static ? "static func" : "func"}</span>
+      <code><span class="chip class" data-ref="${esc(f.cls)}" style="font-size:17px">${esc(f.cls)}</span>.${esc(f.name)}</code>
+      <span class="params">(${esc(f.params)})${f.ret ? " → " + esc(f.ret) : ""}</span></h1>
+    <div>${locHTML(cls.path, f.line)} <span class="meta">lines ${f.line}–${f.end}</span></div>
+    ${f.doc ? `<div class="desc" style="margin-top:10px">${esc(f.doc)}</div>` : `<div style="height:10px"></div>`}
+    ${flowUsesHTML(f.id)}
+    <div class="toolbar">
+      <label><input type="checkbox" id="minor" ${showMinor ? "checked" : ""}> show every line</label>
+      <label onclick="setAllBlocks(true)">collapse blocks</label>
+      <label onclick="setAllBlocks(false)">expand blocks</label>
+    </div>`;
+  const body = document.createElement("div");
+  body.className = "body";
+  if (!f.body.length) body.innerHTML = `<div class="empty">(empty body)</div>`;
+  else renderStmts(body, f.body, f);
+  view.appendChild(body);
+  $("#minor", view).addEventListener("change", e => { showMinor = e.target.checked; render(); });
+  view.addEventListener("click", e => {
+    const call = e.target.closest(".call");
+    if (call) { setSelected({ kind: "fn", id: call.dataset.id, alts: JSON.parse(call.dataset.ids) }); selectEl(call.closest(".st,.bh")); return; }
+    const sg = e.target.closest(".sgtag");
+    if (sg) { setSelected({ kind: "signal", id: sg.dataset.sig }); return; }
+    if (chipClick(e)) return;
+    const bh = e.target.closest(".bh");
+    if (bh) { bh.parentElement.classList.toggle("closed"); bh.querySelector(".tog").textContent = bh.parentElement.classList.contains("closed") ? "▸" : "▾"; }
+  });
+  view.addEventListener("dblclick", e => {
+    const call = e.target.closest(".call");
+    if (call) { go("fn", call.dataset.id); return; }
+    const sg = e.target.closest(".sgtag");
+    if (sg) { go("signal", sg.dataset.sig); return; }
+    chipDbl(e);
+  });
+}
+function setAllBlocks(closed) {
+  document.querySelectorAll(".blk").forEach(b => { b.classList.toggle("closed", closed); const t = b.querySelector(":scope > .bh .tog"); if (t) t.textContent = closed ? "▸" : "▾"; });
+}
+function isMinor(n) {
+  if (n.r || n.sg || n.c.length) return false;
+  return !["return", "await", "break", "continue"].includes(n.k);
+}
+function renderStmts(container, nodes, f) {
+  let run = [];
+  const flushRun = () => {
+    if (!run.length) return;
+    if (showMinor || run.length === 1) run.forEach(n => container.appendChild(stmtEl(n, f)));
+    else {
+      const items = run.slice();
+      const c = document.createElement("div");
+      c.className = "collapsed";
+      c.textContent = `··· ${items.length} more lines (L${items[0].line}–${items[items.length - 1].line})`;
+      c.title = "Lines with no calls, signals or control flow. Click to show.";
+      c.onclick = () => { const frag = document.createDocumentFragment(); items.forEach(n => frag.appendChild(stmtEl(n, f))); c.replaceWith(frag); };
+      container.appendChild(c);
+    }
+    run = [];
+  };
+  for (const n of nodes) {
+    if (isMinor(n) && !n.n) { run.push(n); continue; }
+    flushRun();
+    if (n.n) container.insertAdjacentHTML("beforeend", `<div class="note">// ${esc(n.n.join("\n// "))}</div>`);
+    if (n.c.length) {
+      const b = document.createElement("div");
+      b.className = `blk k-${n.k}`;
+      b.innerHTML = `<div class="bh"><span class="tog">▾</span><span class="ln" style="color:var(--faint);font-size:10.5px;display:inline-block;width:30px;text-align:right;margin-right:8px;font-weight:400">${n.line}</span>${codeHTML(n)}${sigTags(n)}</div>`;
+      const bb = document.createElement("div"); bb.className = "bb";
+      renderStmts(bb, n.c, f);
+      b.appendChild(bb); container.appendChild(b);
+    } else container.appendChild(stmtEl(n, f));
+  }
+  flushRun();
+}
+function stmtEl(n, f) {
+  const d = document.createElement("div");
+  d.className = "st" + (isMinor(n) ? " minor" : "") + (n.k === "return" ? " ret" : "");
+  d.innerHTML = `<span class="ln">${n.line}</span>${codeHTML(n)}${sigTags(n)}`;
+  return d;
+}
+function codeHTML(n) {
+  const t = n.t;
+  if (!n.r) return esc(t);
+  let out = "", pos = 0;
+  for (const r of [...n.r].sort((a, b) => a.s - b.s)) {
+    if (r.s < pos) continue;
+    out += esc(t.slice(pos, r.s));
+    const more = r.ids.length > 1 ? `<sup>+${r.ids.length - 1}</sup>` : "";
+    const tip = (r.probable ? "Matched by name (receiver type unknown) · " : "") + r.ids.join(", ") + " · double-click to open";
+    out += `<span class="call${r.probable ? " prob" : ""}" data-id="${esc(r.ids[0])}" data-ids='${esc(JSON.stringify(r.ids))}' title="${esc(tip)}">${esc(t.slice(r.s, r.e))}${more}</span>`;
+    pos = r.e;
+  }
+  return out + esc(t.slice(pos));
+}
+function sigTags(n) {
+  if (!n.sg) return "";
+  return n.sg.map(s => `<span class="sgtag ${s.kind}" data-sig="${esc(s.sig)}" title="${esc(s.kind + " " + s.sig)}">${s.kind} ${esc(s.sig.split(".").pop())}</span>`).join("");
+}
+function flowUsesHTML(id) {
+  const seen = new Set();
+  const uses = (DATA.flow_refs[id] || []).filter(u => !seen.has(u.flow) && seen.add(u.flow));
+  if (!uses.length) return "";
+  return `<div class="chips" style="margin:-4px 0 14px">${uses.map(u => `<span class="chip flow" data-flow="${esc(u.flow)}" title="${esc(u.label)}">◆ ${esc(FL[u.flow]?.title || u.flow)}</span>`).join("")}</div>`;
+}
+function locHTML(path, line) {
+  const abs = DATA.root + "/" + path;
+  return `<span class="loc">${esc(path)}:${line}
+    <button onclick="copyText('${esc(path)}:${line}')" title="Copy path:line">copy</button>
+    <a class="linkbtn" href="vscode://file/${encodeURI(abs)}:${line}" title="Open in VS Code">VS Code</a></span>`;
+}
+
+// =========================================================================
+// CLASS VIEW: UML-style card
+// =========================================================================
+function renderClass(view, c) {
+  const chain = [];
+  let cur = c.extends;
+  while (cur && C[cur] && !chain.includes(cur)) { chain.push(cur); cur = C[cur].extends; }
+  const base = cur ? cur : (chain.length ? C[chain[chain.length - 1]].engine_base : c.engine_base);
+  const extendsHTML = [...chain.map(x => `<span class="chip class" data-ref="${esc(x)}">${esc(x)}</span>`), base ? `<span class="chip" style="color:var(--faint)">${esc(base)}</span>` : ""].join(" ← ");
+  const fns = c.funcs.map(id => F[id]);
+  const pub = fns.filter(f => !f.name.startsWith("_")), priv = fns.filter(f => f.name.startsWith("_"));
+  const fnRow = f => `<div class="li" data-ref="${esc(f.id)}"><span class="nm">${f.static ? "static " : ""}${esc(f.name)}(<span style="color:var(--faint)">${esc(shorten(f.params, 60))}</span>)</span><span class="dd">${esc(firstLine(f.doc))}</span><span class="meta">${f.callers.length ? f.callers.length + (f.callers.length === 1 ? " caller" : " callers") : ""}</span></div>`;
+  view.innerHTML = `<h1 class="title"><span class="b ${c.kind}">${c.kind === "script" ? "script" : c.kind === "inner" ? "inner class" : "class"}</span><code>${esc(c.id)}</code>${c.autoload ? `<span class="b auto" title="Global singleton: reachable as ${esc(c.autoload)} from anywhere">autoload</span>` : ""}</h1>
+    <div>${locHTML(c.path, c.line)}</div>
+    ${c.doc ? `<div class="desc" style="margin-top:10px">${esc(c.doc)}</div>` : `<div style="height:12px"></div>`}
+    <div class="uml">
+      <div class="uh"><span class="cn">${esc(c.name)}</span> <span class="meta">extends</span> ${extendsHTML || "<span class='meta'>—</span>"}</div>
+      ${c.signals.length ? `<div class="us"><div class="ust">signals</div><div class="list">${c.signals.map(sid => { const s = S[sid]; return `<div class="li" data-ref="${esc(sid)}"><span class="nm" style="color:var(--sig)">⚡ ${esc(s.name)}(${esc(s.params)})</span><span class="dd">${esc(firstLine(s.doc))}</span><span class="meta">${s.emitters.length} emit · ${s.listeners.length} listen</span></div>`; }).join("")}</div></div>` : ""}
+      ${c.vars.length ? `<div class="us"><div class="ust">variables</div><div class="list">${c.vars.map(v => `<div class="li" data-line="${v.line}"><span class="nm">${v.onready ? "<span class='b plain'>onready</span> " : ""}${v.export ? "<span class='b plain'>export</span> " : ""}${esc(v.name)}</span>${v.type ? `<span class="ty" ${C[v.type] ? `data-ref="${esc(v.type)}" style="cursor:pointer;text-decoration:underline dotted"` : ""}>${esc(v.type)}</span>` : ""}<span class="dd">${esc(firstLine(v.doc))}</span></div>`).join("")}</div></div>` : ""}
+      ${c.consts.length ? `<div class="us"><div class="ust">constants</div><div class="list">${c.consts.map(k => `<div class="li"><span class="nm">${esc(k.name)}</span><span class="dd" style="font-family:var(--code)">= ${esc(k.value)}</span></div>`).join("")}</div></div>` : ""}
+      ${pub.length ? `<div class="us"><div class="ust">public methods</div><div class="list">${pub.map(fnRow).join("")}</div></div>` : ""}
+      ${priv.length ? `<div class="us"><div class="ust">private methods</div><div class="list">${priv.map(fnRow).join("")}</div></div>` : ""}
+    </div>
+    ${c.children.length ? `<div class="section">subclasses</div><div class="chiprow">${c.children.map(x => `<span class="chip class" data-ref="${esc(x)}">${esc(x)}</span>`).join("")}</div>` : ""}
+    ${c.uses.length ? `<div class="section">uses</div><div class="chiprow">${c.uses.map(x => `<span class="chip class" data-ref="${esc(x)}">${esc(x)}</span>`).join("")}</div>` : ""}
+    ${c.used_by.length ? `<div class="section">used by</div><div class="chiprow">${c.used_by.map(x => `<span class="chip class" data-ref="${esc(x)}">${esc(x)}</span>`).join("")}</div>` : ""}`;
+  wireRefs(view);
+}
+function wireRefs(view) {
+  view.addEventListener("click", e => {
+    const el = e.target.closest("[data-ref]"); if (!el) return;
+    if (el.classList.contains("li")) selectEl(el);
+    setSelected(refToSel(el.dataset.ref));
+  });
+  view.addEventListener("dblclick", e => {
+    const el = e.target.closest("[data-ref]"); if (el) openRef(el.dataset.ref);
+  });
+}
+
+// =========================================================================
+// SIGNAL VIEW
+// =========================================================================
+function renderSignal(view, s) {
+  const c = C[s.cls];
+  const fnRow = (id, why) => F[id] ? `<div class="li" data-ref="${esc(id)}"><span class="nm" style="color:var(--fn)">${esc(id)}()</span><span class="dd">${esc(why || firstLine(F[id].doc))}</span></div>` : "";
+  view.innerHTML = `<h1 class="title"><span class="b signal">signal</span><code>${esc(s.cls)}.${esc(s.name)}</code><span class="params">(${esc(s.params)})</span></h1>
+    <div>${locHTML(c.path, s.line)}</div>
+    ${s.doc ? `<div class="desc" style="margin-top:10px">${esc(s.doc)}</div>` : `<div style="height:12px"></div>`}
+    <div class="hint">A signal is a broadcast: emitters don't know who's listening. Follow it here from the code that fires it to every handler that reacts.</div>
+    <div class="section">emitted by</div><div class="list">${s.emitters.map(id => fnRow(id)).join("") || "<div class='empty'>not emitted anywhere we could see</div>"}</div>
+    <div class="section">handled by</div><div class="list">${s.listeners.map(l => l.handler ? fnRow(l.handler, l.lambda ? "lambda connected in " + l.site : "connected in " + l.site) : `<div class="li" data-ref="${esc(l.site)}"><span class="nm">(handler not resolved)</span><span class="dd">connected in ${esc(l.site)}</span></div>`).join("") || "<div class='empty'>no listeners connected in code (may be connected in a .tscn)</div>"}</div>
+    ${s.awaiters.length ? `<div class="section">awaited by</div><div class="list">${s.awaiters.map(id => fnRow(id)).join("")}</div>` : ""}`;
+  wireRefs(view);
+}
+
+// =========================================================================
+// PROBLEMS VIEW
+// =========================================================================
+function renderProblems(view) {
+  const stale = [];
+  for (const fl of Object.values(FL)) walkSteps(fl.steps, n => { if (n.stale) stale.push({ fl, n }); });
+  view.innerHTML = `<h1 class="title">Problems</h1>
+    <div class="section">broken flow references (${DATA.problems.length})</div>
+    <div class="list">${DATA.problems.map(p => `<div class="li"><span class="dd" style="white-space:normal;color:var(--warn)">${esc(p)}</span></div>`).join("") || "<div class='empty'>none</div>"}</div>
+    <div class="section">stale steps (${stale.length})</div>
+    <div class="hint">Code these steps point at changed after the step was last reviewed. The pre-push hook asks Claude to update them.</div>
+    <div class="list">${stale.map(s => `<div class="li" onclick="go('flow','${esc(s.fl.id)}',{focus:'${esc(s.n.label).replace(/'/g, "\\'")}'})"><span class="nm">${esc(s.fl.title)}</span><span class="dd">${esc(s.n.label)} · ${esc((s.n.stale || []).join(", "))}</span></div>`).join("") || "<div class='empty'>none</div>"}</div>`;
+}
+function walkSteps(nodes, fn) { for (const n of nodes) { fn(n); walkSteps(n.children, fn); } }
+
+// =========================================================================
+// INSPECTOR (right panel): details for the selection, or the current page
+// =========================================================================
+function setSelected(sel) { selected = sel; showInspector(sel.kind, sel.id, sel); }
+function showInspector(kind, id, sel) {
+  const el = $("#insp");
+  let h = "";
+  if (kind === "step") {
+    const n = sel.step;
+    h = `<h3><span class="b step">step</span>${esc(n.label)}</h3>${n.desc ? `<div class="d">${esc(n.desc)}</div>` : ""}
+      ${n.stale ? `<div class="d" style="color:var(--warn)">Stale: ${esc(n.stale.join(", "))} changed since this step was reviewed.</div>` : ""}
+      <div class="open">${n.flow ? `<button class="btn primary" onclick="go('flow','${esc(n.flow)}')">Open diagram ›</button>` : ""}${n.refs.filter(r => F[r] || C[r] || S[r]).map(r => `<button class="btn ${n.flow ? "" : "primary"}" onclick="openRef('${esc(r)}')">${esc(r.split(".").pop())}${F[r] ? "()" : ""}</button>`).join("")}</div>`;
+    for (const r of n.refs) if (F[r]) h += `<div class="k">${esc(r)}()</div>` + fnSummary(F[r], true);
+  } else if (kind === "fn" && F[id]) {
+    const f = F[id];
+    h = `<h3><span class="b fn">func</span><code>${esc(id)}()</code></h3>`;
+    if (sel && sel.alts && sel.alts.length > 1)
+      h += `<div class="k">this call can reach</div>` + sel.alts.map(a => row("fn", a, a === sel.alts[0] ? "declared" : "override")).join("");
+    h += `<div class="d">${esc(f.doc || "")}</div>` + `<div>${locHTML(C[f.cls].path, f.line)}</div>` +
+      (sel ? `<div class="open"><button class="btn primary" onclick="go('fn','${esc(id)}')">Open ›</button></div>` : "") + fnSummary(f, false);
+  } else if (kind === "class" && C[id]) {
+    const c = C[id];
+    h = `<h3><span class="b class">class</span><code>${esc(id)}</code></h3><div class="d">${esc(shorten(c.doc, 600))}</div><div>${locHTML(c.path, c.line)}</div>
+      ${sel ? `<div class="open"><button class="btn primary" onclick="go('class','${esc(id)}')">Open ›</button></div>` : ""}
+      <div class="k">${c.funcs.length} functions · ${c.signals.length} signals · ${c.vars.length} vars</div>
+      ${c.uses.length ? `<div class="k">uses</div>${c.uses.map(x => row("class", x)).join("")}` : ""}
+      ${c.used_by.length ? `<div class="k">used by</div>${c.used_by.map(x => row("class", x)).join("")}` : ""}`;
+  } else if (kind === "signal" && S[id]) {
+    const s = S[id];
+    h = `<h3><span class="b signal">signal</span><code>${esc(id)}</code></h3><div class="d">${esc(s.doc || "")}</div>
+      ${sel ? `<div class="open"><button class="btn primary" onclick="go('signal','${esc(id)}')">Open ›</button></div>` : ""}
+      <div class="k">emitted by</div>${s.emitters.map(x => row("fn", x)).join("") || "<div class='empty'>—</div>"}
+      <div class="k">handled by</div>${s.listeners.map(l => row("fn", l.handler || l.site, l.lambda ? "lambda" : "")).join("") || "<div class='empty'>—</div>"}`;
+  } else if (kind === "flow" && FL[id]) {
+    const fl = FL[id];
+    const parents = Object.values(FL).filter(o => { let hit = false; walkSteps(o.steps, n => { if (n.flow === id) hit = true; }); return hit; });
+    const subs = []; walkSteps(fl.steps, n => { if (n.flow && !subs.includes(n.flow)) subs.push(n.flow); });
+    h = `<h3><span class="b flow">flow</span>${esc(fl.title)}</h3><div class="d">${esc(fl.desc)}</div>
+      ${sel ? `<div class="open"><button class="btn primary" onclick="go('flow','${esc(id)}')">Open ›</button></div>` : ""}
+      ${parents.length ? `<div class="k">part of</div>${parents.map(p => row("flow", p.id)).join("")}` : ""}
+      ${subs.length ? `<div class="k">drills into</div>${subs.map(x => row("flow", x)).join("")}` : ""}
+      ${!sel ? helpHTML() : ""}`;
+  } else if (kind === "missing") {
+    h = `<h3><span class="b stale">missing</span><code>${esc(id)}</code></h3><div class="d">This flow step points at something that no longer exists. It was probably renamed or deleted. Fix it in Tools/ArchMap/flows.txt.</div>`;
+  } else h = helpHTML();
+  el.innerHTML = h;
+  el.onclick = e => { const r = e.target.closest("[data-go]"); if (r) { const [k, i] = JSON.parse(r.dataset.go); go(k, i); } };
+}
+function row(kind, id, why = "") {
+  const label = kind === "fn" ? id + "()" : kind === "flow" ? (FL[id]?.title || id) : id;
+  const col = { fn: "var(--fn)", class: "var(--cls)", flow: "var(--flow)", signal: "var(--sig)" }[kind];
+  return `<div class="row" data-go='${esc(JSON.stringify([kind, id]))}' title="${esc(id)}"><span style="color:${col}">${esc(label)}</span>${why ? `<span class="why">${esc(why)}</span>` : ""}</div>`;
+}
+function fnSummary(f, brief) {
+  const calls = f.calls.slice(0, brief ? 8 : 60);
+  let h = "";
+  h += `<div class="k">called by (${f.callers.length})</div>` + (f.callers.map(c => row("fn", c.id, c.probable ? "by name" : "L" + c.line)).join("") || "<div class='empty'>no callers found (entry point, signal handler, or called from a scene)</div>");
+  const handlerOf = Object.values(S).filter(s => s.listeners.some(l => l.handler === f.id && !l.lambda));
+  if (handlerOf.length) h += `<div class="k">runs when signal fires</div>` + handlerOf.map(s => row("signal", s.id)).join("");
+  h += `<div class="k">calls (${f.calls.length})</div>` + (calls.map(c => row("fn", c.id, c.probable ? "by name" : "L" + c.line)).join("") || "<div class='empty'>—</div>") + (f.calls.length > calls.length ? `<div class="empty">+${f.calls.length - calls.length} more</div>` : "");
+  if (f.emits.length) h += `<div class="k">emits</div>` + uniq(f.emits.map(e => e.sig)).map(s => row("signal", s)).join("");
+  if (f.awaits.length) h += `<div class="k">waits for</div>` + uniq(f.awaits.map(e => e.sig)).map(s => row("signal", s)).join("");
+  return h;
+}
+function helpHTML() {
+  return `<div class="k">how to use</div><div class="help"><ul>
+    <li><b>Click</b> anything to inspect it here.</li>
+    <li><b>Double-click</b> to go into it: a step opens its diagram or its code; a call in code opens that function.</li>
+    <li>Purple-edged steps have their own diagram.</li>
+    <li>Search with <kbd>/</kbd> or <kbd>⌘K</kbd>. Go back with <kbd>Alt</kbd>+<kbd>←</kbd>, the breadcrumbs, or <kbd>H</kbd> for home.</li>
+    <li>In code: <span class="call" style="cursor:default">solid</span> calls are type-resolved; <span class="call prob" style="cursor:default">dashed</span> ones are matched by name only. <sup>+N</sup> = also reaches N overrides.</li>
+    <li>Lines with no calls or control flow are folded as <span style="color:var(--faint)">··· n more lines</span>.</li>
+  </ul></div>`;
+}
+function toggleInspector() { userSet.insp = true; $("#app").classList.toggle("no-inspector"); }
+function toggleSide() { userSet.side = true; $("#app").classList.toggle("no-side"); }
+
+// =========================================================================
+// SIDEBAR TREES
+// =========================================================================
+const openNodes = new Set(["/battle", "dir:Core", "dir:Autoloads", "dir:Scenes", "dir:Resources"]);
+function setTab(t) { sideTab = t; document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.tab === t)); renderTree(); }
+function renderTree() {
+  const tree = $("#tree");
+  const q = $("#sidefilter").value.trim().toLowerCase();
+  const cur = parseHash();
+  tree.innerHTML = sideTab === "flows" ? flowTreeHTML(q, cur) : codeTreeHTML(q, cur);
+}
+function subflowsOf(id) {
+  const out = []; walkSteps(FL[id]?.steps || [], n => { if (n.flow && FL[n.flow] && !out.includes(n.flow)) out.push(n.flow); });
+  return out;
+}
+// each flow is listed once, under the shallowest flow that drills into it
+const FLOW_PARENT = (() => {
+  const parent = { battle: null }, queue = ["battle"];
+  while (queue.length) { const id = queue.shift(); for (const k of subflowsOf(id)) if (!(k in parent)) { parent[k] = id; queue.push(k); } }
+  // flows nothing drills into get their own top-level group; their sub-flows nest under them
+  for (const id of Object.keys(FL)) if (!(id in parent)) {
+    parent[id] = "__other"; queue.push(id);
+    while (queue.length) { const x = queue.shift(); for (const k of subflowsOf(x)) if (!(k in parent)) { parent[k] = x; queue.push(k); } }
+  }
+  return parent;
+})();
+function flowTreeHTML(q, cur) {
+  // a flow appears under every flow that drills into it (like a file shortcut);
+  // `path` guards against cycles
+  const node = (id, path, pkey) => {
+    const fl = FL[id];
+    const kids = subflowsOf(id).filter(k => !path.includes(k));
+    const key = pkey + "/" + id;
+    const open = q || openNodes.has(key);
+    const childHTML = (open || q) ? kids.map(k => node(k, [...path, id], key)).join("") : "";
+    const match = !q || fl.title.toLowerCase().includes(q) || fl.desc.toLowerCase().includes(q);
+    if (q && !match && !childHTML) return "";
+    const isCur = cur.kind === "flow" && cur.id === id;
+    return `<div class="tn ${isCur ? "cur" : ""}" onclick="go('flow','${id}',{reset:true})">
+        <span class="tw" onclick="event.stopPropagation();toggleOpen('${key}')">${kids.length ? (open ? "▾" : "▸") : "·"}</span>
+        <span class="lbl">${esc(fl.title)}</span>${kids.length ? `<span class="cnt">${kids.length}</span>` : ""}</div>
+      ${open && childHTML ? `<div class="tchildren">${childHTML}</div>` : ""}`;
+  };
+  let h = node("battle", [], "");
+  const others = Object.keys(FLOW_PARENT).filter(k => FLOW_PARENT[k] === "__other");
+  if (others.length) h += `<div class="tn" style="color:var(--faint);margin-top:8px;cursor:default"><span class="tw"></span>Other flows</div><div class="tchildren">${others.map(id => node(id, [], "")).join("")}</div>`;
+  return h;
+}
+function codeTreeHTML(q, cur) {
+  // folder -> classes -> functions
+  const byDir = {};
+  for (const c of Object.values(C)) {
+    const folder = c.folder || "(project root)", top = folder.split("/")[0];
+    ((byDir[top] ??= {})[folder] ??= []).push(c);
+  }
+  let h = "";
+  for (const top of Object.keys(byDir).sort()) {
+    const dkey = "dir:" + top;
+    let inner = "";
+    for (const folder of Object.keys(byDir[top]).sort()) {
+      const classes = byDir[top][folder].sort((a, b) => a.id.localeCompare(b.id));
+      let fh = "";
+      for (const c of classes) {
+        const ckey = "class:" + c.id;
+        const fnMatches = q ? c.funcs.filter(id => F[id].name.toLowerCase().includes(q)) : c.funcs;
+        const cm = !q || c.id.toLowerCase().includes(q);
+        if (q && !cm && !fnMatches.length) continue;
+        const open = (q && fnMatches.length && !cm) || openNodes.has(ckey) || (cur.kind === "class" && cur.id === c.id) || (cur.kind === "fn" && F[cur.id]?.cls === c.id);
+        const isCur = cur.kind === "class" && cur.id === c.id;
+        fh += `<div class="tn code ${isCur ? "cur" : ""}" onclick="go('class','${esc(c.id)}',{reset:true})">
+            <span class="tw" onclick="event.stopPropagation();toggleOpen('${esc(ckey)}')">${open ? "▾" : "▸"}</span>
+            <span class="lbl" style="color:var(--cls)">${esc(c.id)}</span>${c.autoload ? "<span class='cnt'>autoload</span>" : `<span class="cnt">${c.funcs.length}</span>`}</div>`;
+        if (open) fh += `<div class="tchildren">${(q && !cm ? fnMatches : c.funcs).map(id => `<div class="tn code ${cur.kind === "fn" && cur.id === id ? "cur" : ""}" onclick="go('fn','${esc(id)}',{reset:true})"><span class="tw"></span><span class="lbl">${esc(F[id].name)}()</span></div>`).join("")}</div>`;
+      }
+      if (!fh) continue;
+      inner += (folder !== top ? `<div class="tn" style="color:var(--faint);cursor:default"><span class="tw">▫</span><span class="lbl">${esc(folder.slice(top.length + 1))}</span></div>` : "") + `<div class="${folder !== top ? "tchildren" : ""}">${fh}</div>`;
+    }
+    if (!inner) continue;
+    const open = q || openNodes.has(dkey);
+    h += `<div class="tn" onclick="toggleOpen('${dkey}')"><span class="tw">${open ? "▾" : "▸"}</span><span class="lbl" style="font-weight:600">${esc(top)}</span></div>${open ? `<div class="tchildren">${inner}</div>` : ""}`;
+  }
+  return h || "<div class='empty'>no matches</div>";
+}
+function toggleOpen(key) { openNodes.has(key) ? openNodes.delete(key) : openNodes.add(key); renderTree(); }
+$("#sidefilter").addEventListener("input", renderTree);
+
+// =========================================================================
+// SEARCH
+// =========================================================================
+const INDEX = [];
+for (const fl of Object.values(FL)) {
+  INDEX.push({ kind: "flow", id: fl.id, name: fl.title, sub: fl.desc, hay: (fl.title + " " + fl.desc).toLowerCase() });
+  walkSteps(fl.steps, n => n.label && INDEX.push({ kind: "step", id: fl.id, focus: n.label, name: n.label, sub: "in " + fl.title + (n.desc ? " · " + n.desc : ""), hay: (n.label + " " + n.desc + " " + n.refs.join(" ")).toLowerCase() }));
+}
+for (const c of Object.values(C)) INDEX.push({ kind: "class", id: c.id, name: c.id, sub: c.path + (c.doc ? " · " + firstLine(c.doc) : ""), hay: (c.id + " " + c.path + " " + c.doc).toLowerCase() });
+for (const f of Object.values(F)) INDEX.push({ kind: "fn", id: f.id, name: f.id + "()", sub: firstLine(f.doc) || C[f.cls].path + ":" + f.line, hay: (f.id + " " + f.doc).toLowerCase() });
+for (const s of Object.values(S)) INDEX.push({ kind: "signal", id: s.id, name: s.id, sub: "signal" + (s.doc ? " · " + firstLine(s.doc) : ""), hay: (s.id + " " + s.doc).toLowerCase() });
+
+function score(e, q, words) {
+  const name = e.name.toLowerCase();
+  const short = name.split(".").pop().replace("()", "");
+  let s = 0;
+  if (short === q || name === q) s += 1000;
+  else if (short.startsWith(q)) s += 600;
+  else if (name.includes(q)) s += 400;
+  else if (words.every(w => name.includes(w))) s += 300;
+  else if (words.every(w => e.hay.includes(w))) s += 100;
+  else if (subseq(short, q.replace(/[\s.]/g, ""))) s += 60;
+  else return 0;
+  s += { flow: 40, step: 25, class: 30, signal: 20, fn: 10 }[e.kind] || 0;
+  if (e.kind === "fn" && C[F[e.id].cls]?.folder.startsWith("Tests")) s -= 50;
+  return s - name.length * 0.3;
+}
+function subseq(s, q) { let i = 0; for (const c of s) if (c === q[i]) i++; return q.length > 2 && i === q.length; }
+let results = [], active = 0;
+function doSearch() {
+  const q = $("#q").value.trim().toLowerCase();
+  const box = $("#results");
+  if (!q) { box.classList.remove("open"); return; }
+  const words = q.split(/\s+/);
+  results = INDEX.map(e => [score(e, q, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 40).map(x => x[1]);
+  active = 0;
+  box.innerHTML = results.map((e, i) => `<div class="res ${i === 0 ? "active" : ""}" data-i="${i}"><span class="b ${e.kind}">${e.kind === "fn" ? "func" : e.kind}</span><span class="nm">${hl(e.name, words)}</span><span class="sub">${esc(e.sub)}</span></div>`).join("") || `<div class="empty" style="padding:8px">No matches</div>`;
+  box.classList.add("open");
+}
+function hl(text, words) {
+  let out = esc(text);
+  for (const w of words) if (w.length > 1) out = out.replace(new RegExp("(" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "ig"), "<mark>$1</mark>");
+  return out;
+}
+function pick(i) {
+  const e = results[i]; if (!e) return;
+  $("#results").classList.remove("open"); $("#q").blur(); $("#q").value = "";
+  if (e.kind === "step") go("flow", e.id, { reset: true, focus: e.focus });
+  else go(e.kind, e.id, { reset: true });
+}
+$("#q").addEventListener("input", doSearch);
+$("#q").addEventListener("focus", doSearch);
+$("#q").addEventListener("keydown", e => {
+  const items = [...document.querySelectorAll(".res")];
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    active = Math.max(0, Math.min(items.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
+    items.forEach((x, i) => x.classList.toggle("active", i === active));
+    items[active]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") { pick(active); }
+  else if (e.key === "Escape") { $("#results").classList.remove("open"); $("#q").blur(); }
+});
+$("#results").addEventListener("mousedown", e => { const r = e.target.closest(".res"); if (r) { e.preventDefault(); pick(+r.dataset.i); } });
+document.addEventListener("click", e => { if (!e.target.closest(".search")) $("#results").classList.remove("open"); });
+document.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if ((e.key === "/" && !typing) || (e.key === "k" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); $("#q").focus(); $("#q").select(); }
+  else if (!typing && e.key === "h") go("flow", "battle", { reset: true });
+  else if (!typing && e.key === "i") toggleInspector();
+  else if (!typing && e.key === "s") toggleSide();
+  else if (!typing && e.key === "Backspace") history.back();
+});
+
+// =========================================================================
+// utils
+// =========================================================================
+function firstLine(s) { return (s || "").split("\n")[0]; }
+function shorten(s, n) { s = s || ""; return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+function uniq(a) { return [...new Set(a)]; }
+function copyText(t) { navigator.clipboard?.writeText(t).then(() => toast("Copied " + t), () => toast(t)); }
+let toastT;
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 1600); }
+
+// header
+$("#proj").textContent = DATA.project;
+$("#gen").textContent = `built ${DATA.generated} · ${Object.keys(F).length} functions`;
+{
+  let staleN = 0; for (const fl of Object.values(FL)) walkSteps(fl.steps, n => { if (n.stale) staleN++; });
+  const n = DATA.problems.length + staleN;
+  if (n) { const w = $("#warnpill"); w.style.display = ""; w.textContent = `${n} to review`; w.title = `${DATA.problems.length} broken references, ${staleN} stale steps`; }
+}
+// side panels follow the window width until the user toggles one by hand (☰ / ▤, S / I)
+const userSet = { side: false, insp: false };
+function autoPanels() {
+  if (!userSet.insp) $("#app").classList.toggle("no-inspector", innerWidth < 1000);
+  if (!userSet.side) $("#app").classList.toggle("no-side", innerWidth < 760);
+}
+addEventListener("resize", autoPanels); autoPanels();
+if (!location.hash) history.replaceState(null, "", "#/flow/battle");
+pendingReset = true;
+render();
+</script>
+</body>
+</html>

@@ -7,6 +7,22 @@ extends Node
 # coincidence. Helpers below are designed for that: check every step, and
 # failures report expected vs actual with a label describing the step.
 
+# Stand-in for BattleCamera: UnitMover.setup() takes a typed BattleCamera, so the
+# stub has to extend it. It records pans instead of tweening, and skips
+# make_current() so it doesn't steal the test runner's viewport.
+class CameraDummy:
+	extends BattleCamera
+	var pan_calls: Array = []
+	func _init() -> void:
+		# BattleCamera's @onready grabs $AnimationPlayer; give it one so it resolves
+		var anim := AnimationPlayer.new()
+		anim.name = "AnimationPlayer"
+		add_child(anim)
+	func _ready() -> void:
+		pass
+	func pan_to(target_pos: Vector2, _duration: float = 0.0) -> void:
+		pan_calls.append(target_pos)
+
 var suite_name: String = "TestSuite"
 var results: Array = []	# { label: String, passed: bool, detail: String }
 
@@ -86,6 +102,21 @@ static func make_object_data(walkable: bool, hp: int = 10) -> BattleObjectData:
 	data.is_walkable = walkable
 	data.base_max_hp = hp
 	return data
+
+# Test doubles built from the real scenes. Bare Unit.new() / BattleObject.new()
+# have no child nodes, so their @onready sprite/animation refs are null and
+# _ready, play_hit and the damage popup crash. The scenes are cheap, so tests use them.
+const UNIT_SCENE_PATH := "res://Scenes/Battle/Units/Unit.tscn"
+const OBJECT_SCENE_PATH := "res://Scenes/Battle/Objects/Object.tscn"
+
+# data is assigned before the node enters the tree, so Unit._ready sees it
+static func new_unit(data: UnitData = null) -> Unit:
+	var unit: Unit = load(UNIT_SCENE_PATH).instantiate()
+	unit.data = data if data != null else UnitData.new()
+	return unit
+
+static func new_object() -> BattleObject:
+	return load(OBJECT_SCENE_PATH).instantiate()
 
 # instantiates a real Unit scene if its assets are available; returns null otherwise
 # (the project zip omits assets, so integration tests self-skip gracefully)

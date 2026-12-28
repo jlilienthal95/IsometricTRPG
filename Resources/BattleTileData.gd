@@ -26,6 +26,12 @@ var object_ref: BattleObject = null
 var cell: Vector3i = Vector3i.ZERO
 var atlas_source_id: int = 0
 var atlas_coords: Vector2i = Vector2i.ZERO
+# The TileMapLayer this tile was read from. Several layers can share one
+# elevation (Elevation3 and Elevation3W_Bottom, Elevation4 and Elevation4Over,
+# each with a different z_index), so terrain restamps must target this exact
+# layer. A per-elevation lookup would move the tile into another layer's z band.
+# Null for procedural/test tiles built with add_tile().
+var source_layer: TileMapLayer = null
 var active_effects: Array[EffectInstance] = []
 var _grid_ref: BattleGrid = null	# set by BattleGrid when the tile is created
 

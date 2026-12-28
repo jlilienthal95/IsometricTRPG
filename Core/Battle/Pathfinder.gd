@@ -11,6 +11,14 @@ func get_cells_in_range(origin: Vector3i, query: RangeQuery, acting_unit: Unit =
 	var result = _run_dijkstra(origin, query, acting_unit)
 	var visited = result[0]
 	var reachable: Dictionary = {} # Vector3i : target_isValid
+
+	# enemy-occupied cells the unit could otherwise reach. They block movement,
+	# so Dijkstra never visits them. They're still shown (red, invalid) so an
+	# enemy in range reads the same as an ally you can't stop on, instead of
+	# showing as a gap in the range
+	for cell: Vector3i in result[2].keys():
+		if result[2][cell] >= query.min_range:
+			reachable[cell] = false
 	
 	for cell: Vector3i in visited.keys():
 		var cost = visited[cell]
@@ -76,6 +84,7 @@ func get_movement_path_with_cost(origin: Vector3i, destination: Vector3i, query:
 func _run_dijkstra(origin: Vector3i, query: RangeQuery, acting_unit: Unit = null, destination: Vector3i = Vector3i(9999, 9999, 9999)) -> Array:
 	var visited: Dictionary = {}
 	var came_from: Dictionary = {}
+	var enemy_blocked: Dictionary = {}	# Vector3i -> cost: in range, rejected only because an enemy is on it
 	var queue: Array = []
 	
 	visited[origin] = 0
@@ -107,6 +116,10 @@ func _run_dijkstra(origin: Vector3i, query: RangeQuery, acting_unit: Unit = null
 			if tile == null:
 				continue
 			if not _passes_filters(neighbor, cell, query, acting_unit):
+				if query.blocked_by_enemies and _passes_filters(neighbor, cell, query, acting_unit, true):
+					var blocked_cost = cost + _calculate_move_cost(neighbor, cell, query)
+					if blocked_cost <= query.max_range and blocked_cost < enemy_blocked.get(neighbor, 1 << 30):
+						enemy_blocked[neighbor] = blocked_cost
 				continue
 			var move_cost = _calculate_move_cost(neighbor, cell, query)
 			var new_cost = cost + move_cost
@@ -114,15 +127,17 @@ func _run_dijkstra(origin: Vector3i, query: RangeQuery, acting_unit: Unit = null
 			came_from[neighbor] = cell
 			queue.append([neighbor, new_cost])
 	
-	return [visited, came_from]
+	return [visited, came_from, enemy_blocked]
 
-func _passes_filters(neighbor: Vector3i, cell: Vector3i, query: RangeQuery, acting_unit: Unit) -> bool:
+# ignore_enemies: evaluate every rule except enemy blocking. Used to tell "an
+# enemy stands here" apart from "this tile is unreachable anyway".
+func _passes_filters(neighbor: Vector3i, cell: Vector3i, query: RangeQuery, acting_unit: Unit, ignore_enemies: bool = false) -> bool:
 	var tile = _grid.get_tile(neighbor)
 	# _grid.is_walkable folds in non-walkable objects (a barrel blocks the tile
 	# it sits on; a crate does not) — never read tile.is_walkable directly here
 	if query.blocked_by_unwalkable and not _grid.is_walkable(neighbor):
 		return false
-	if query.blocked_by_enemies and _grid.is_cell_occupied(neighbor):
+	if query.blocked_by_enemies and not ignore_enemies and _grid.is_cell_occupied(neighbor):
 		var occupant = _grid.get_unit_at(neighbor)
 		if occupant != null and not _is_ally(occupant, acting_unit):
 			return false

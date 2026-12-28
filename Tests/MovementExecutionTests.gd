@@ -10,12 +10,6 @@ func _init() -> void:
 	suite_name = "MovementExecution"
 
 # minimal camera double satisfying UnitMover's pan_to call
-class CameraDummy:
-	extends Node2D
-	var pan_calls: Array = []
-	func pan_to(pos: Vector2) -> void:
-		pan_calls.append(pos)
-
 func run() -> void:
 	await _test_object_slide_execution()
 	await _test_damage_events()
@@ -28,13 +22,13 @@ func _test_object_slide_execution() -> void:
 	add_child(grid)
 	var mover = UnitMover.new()
 	add_child(mover)
-	mover.setup(grid)
-	var camera = CameraDummy.new()
+	var camera = TestSuite.CameraDummy.new()
 	add_child(camera)
+	mover.setup(grid, null, _world_pos, camera)
 
-	var barrel = BattleObject.new()
+	var barrel = TestSuite.new_object()
 	add_child(barrel)
-	barrel.setup(TestSuite.make_object_data(false), Vector3i(0, 0, 0))
+	barrel.setup(TestSuite.make_object_data(false), Vector3i(0, 0, 0), grid)
 	grid.place_object(barrel, Vector3i(0, 0, 0))
 	barrel.global_position = _world_pos(Vector3i(0, 0, 0))
 
@@ -48,7 +42,7 @@ func _test_object_slide_execution() -> void:
 	var completed: Array = []
 	mover.movement_complete.connect(func(actor): completed.append(actor))
 
-	mover.execute_movement(barrel, steps, _world_pos, camera)
+	mover.start_sequence(barrel, MovementSequence.create(steps))
 	# examine the process, not just the outcome: the mover must be mid-flight now
 	check(completed.is_empty(), "slide: movement_complete not fired synchronously")
 
@@ -65,19 +59,19 @@ func _test_object_slide_execution() -> void:
 		check_eq(camera.pan_calls[0], _world_pos(Vector3i(1, 0, 0)), "slide: first pan targets step 1")
 		check_eq(camera.pan_calls[1], _world_pos(Vector3i(2, 0, 0)), "slide: second pan targets step 2")
 
-	# guard behavior: a second execute while idle works again
+	# guard behavior: a second sequence while idle works again
 	var back: Array[MovementStep] = []
 	var s = MovementStep.new()
 	s.cell = Vector3i(1, 0, 0)
 	back.append(s)
-	mover.execute_movement(barrel, back, _world_pos, camera)
+	mover.start_sequence(barrel, MovementSequence.create(back))
 	await mover.movement_complete
 	check_eq(barrel.grid_position, Vector3i(1, 0, 0), "slide: mover reusable after completion")
 
 func _test_damage_events() -> void:
-	var barrel = BattleObject.new()
+	var barrel = TestSuite.new_object()
 	add_child(barrel)
-	barrel.setup(TestSuite.make_object_data(false, 20), Vector3i.ZERO)
+	barrel.setup(TestSuite.make_object_data(false, 20), Vector3i.ZERO, null)
 
 	var events: Array = []
 	var on_hp = func(actor, amount, new_hp): events.append([actor, amount, new_hp])

@@ -18,6 +18,7 @@ var test_scenario: BattleScenario = null
 @onready var _unit_mover: UnitMover = $UnitMover
 @onready var _unit_ability_executor: UnitAbilityExecutor = $UnitAbilityExecutor
 @onready var _tile_visual_manager: TileVisualManager = $TileVisualManager
+@onready var _highlight_manager: HighlightManager = $HighlightManager
 @onready var _battle_camera: BattleCamera = $BattleCamera
 @onready var _terrain_layers: Node2D = $TerrainLayers
 @onready var _effect_executor: EffectExecutor = $EffectExecutor
@@ -69,20 +70,28 @@ func _ready() -> void:
 # builds the logical grid from all elevation layers and sets their z indices
 func _build_grid() -> void:
 	for layer in _terrain_layers.get_children():
-		var layer_name = str(layer.name)
-		var num_str = ""
-		for c in layer_name:
-			if c.is_valid_int():
-				num_str += c
-			elif num_str != "":
-				break
-		if num_str == "":
+		var elevation := _layer_elevation(layer)
+		if elevation < 0:
 			continue
-		var elevation = num_str.to_int()
 		var z_offset = layer.get_meta("z_offset", 0)
-		layer.z_index = elevation * Constants.Z_INDEX_LAYER_STRIDE + z_offset
+		layer.z_index = DepthOrder.terrain_z(elevation, z_offset)
 		_battle_grid.build_from_tilemap(layer, elevation)
 	_battle_grid.build_occlusion_map()
+
+# elevation encoded in a terrain layer's name: the first run of digits
+# ("Elevation4", "Elevation4W_Top", "Elevation3W_Bottom" -> 4, 4, 3).
+# Returns -1 for any node that isn't an elevation layer. Shared by grid build
+# and marker spawning so both resolve a layer to the same elevation.
+func _layer_elevation(layer: Node) -> int:
+	if not layer is TileMapLayer:
+		return -1
+	var num_str := ""
+	for c in str(layer.name):
+		if c.is_valid_int():
+			num_str += c
+		elif num_str != "":
+			break
+	return num_str.to_int() if num_str != "" else -1
 
 # wires up all system references and signal connections
 func _setup_systems() -> void:
@@ -114,8 +123,9 @@ func _setup_systems() -> void:
 	# pathfinder
 	_pathfinder.setup(_battle_grid)
 
-	# tile visuals and effects
-	_tile_visual_manager.setup(_battle_grid, _terrain_layers)
+	# selection overlays (range / move path), then tile effect visuals
+	_highlight_manager.setup(_battle_grid)
+	_tile_visual_manager.setup(_battle_grid, _terrain_layers, _highlight_manager)
 
 	# battle camera
 	_battle_camera.setup(_cursor)
@@ -173,8 +183,17 @@ func _spawn_actors() -> void:
 			push_warning("battle_scene: ActorMarker '%s' has no actor_data assigned — skipping" % marker.name)
 			continue
 
-		var elevation := int(marker.get_parent().name.trim_prefix("Elevation"))
+		# markers are parented under the ElevationN layer they stand on — the
+		# parent is what disambiguates elevation, since a world position alone
+		# maps to the same (x,y) on every layer
+		var elevation := _layer_elevation(marker.get_parent())
+		if elevation < 0:
+			push_warning("battle_scene: ActorMarker '%s' must be a child of an Elevation layer (parent is '%s') — skipping" % [marker.name, marker.get_parent().name])
+			continue
 		var cell := world_to_grid(marker.global_position, elevation)
+		if _battle_grid.get_tile(cell) == null:
+			push_warning("battle_scene: ActorMarker '%s' resolved to %s, which has no tile — skipping" % [marker.name, cell])
+			continue
 		#print("[SPAWN] marker: %s | global_pos: %s | elevation: %d | resolved_cell: %s" % [
 			#marker.name,
 			#marker.global_position,
@@ -318,23 +337,22 @@ func grid_to_world(cell: Vector3i) -> Vector2:
 	world_pos.y -= Constants.TILE_ORIGIN_OFFSET
 	return world_pos
 
-# converts a world position (Vector2) to a grid cell (Vector3i) using the highest elevation layer
+# converts a world position (Vector2) to a grid cell (Vector3i) at the given elevation
+# exact inverse of grid_to_world. Pure conversion: it does not check that a tile
+# exists there — callers validate with _battle_grid.get_tile(). (It used to return
+# Vector3i.ZERO on a miss, which is a real cell and silently spawned actors at 0,0,0.)
 func world_to_grid(world_pos: Vector2, elevation: int) -> Vector3i:
-	world_pos.y += Constants.TILE_ORIGIN_OFFSET
+	# same fallback as grid_to_world: all layers share position, so any one
+	# gives the same (x,y) mapping for elevations without a layer of their own
 	var layer: TileMapLayer = _battle_grid.get_layer(elevation)
-	var local_pos := layer.to_local(world_pos)
-	var cell_2d := layer.local_to_map(local_pos)
-	
-	var cell := Vector3i(
-		cell_2d.x,
-		cell_2d.y,
-		elevation
-	)
-	var tile = _battle_grid.get_tile(cell)
-	if tile == null:
-		return Vector3i.ZERO
-
-	return cell
+	if layer == null:
+		layer = _battle_grid.get_reference_layer()
+	if layer == null:
+		push_error("battle_scene: world_to_grid called with no terrain layers built")
+		return Vector3i(0, 0, elevation)
+	world_pos.y += Constants.TILE_ORIGIN_OFFSET
+	var cell_2d := layer.local_to_map(layer.to_local(world_pos))
+	return Vector3i(cell_2d.x, cell_2d.y, elevation)
 
 # finds the first valid reachable Vector3i cell matching the clicked Vector2i position
 # returns null if no valid cell is found — always reads from _turn_context, so the check
@@ -393,13 +411,13 @@ func _on_cursor_cell_changed(cell: Vector3i) -> void:
 func _update_move_preview(cell: Vector3i) -> void:
 	_last_move_preview_cell = cell
 	if not _turn_context.reachable_move_cells.has(cell):
-		_tile_visual_manager.clear_move_path()
+		_highlight_manager.clear_move_path()
 		return
 	var plan = _move_planner.plan_to(cell)
 	var path_cells: Array = []
 	for step in plan["steps"]:
 		path_cells.append(step.cell)
-	_tile_visual_manager.show_move_path(path_cells, plan["waypoint_cells"], grid_to_world, plan["valid"])
+	_highlight_manager.show_move_path(path_cells, plan["waypoint_cells"], grid_to_world, plan["valid"])
 
 # routes cell selection to the appropriate BattleManager action based on current state
 func _on_cell_selected(cell: Vector2i) -> void:
@@ -484,7 +502,7 @@ func _on_battle_state_changed(new_state: BattleManager.BattleState) -> void:
 		BattleManager.BattleState.MOVE_SELECT:
 			# move range was already computed atomically in _turn_context when the unit
 			# became active — just display it, never recompute against a separate variable
-			_tile_visual_manager.show_move_range(_turn_context.reachable_move_cells, grid_to_world)
+			_highlight_manager.show_move_range(_turn_context.reachable_move_cells, grid_to_world)
 			# arm the route planner for this move; waypoints start empty (fast/default
 			# path is the plain shortest route until the player shift-clicks detours)
 			_move_planner.begin(_pathfinder, _turn_context.unit, _turn_context.unit.grid_position, _turn_context.move_query)
@@ -494,15 +512,15 @@ func _on_battle_state_changed(new_state: BattleManager.BattleState) -> void:
 			if not BattleManager.active_unit.is_alive():
 				_turn_queue.start_next_turn()
 			_move_planner.clear()
-			_tile_visual_manager.clear()
+			_highlight_manager.clear()
 			if _turn_context != null:
 				_turn_context.clear_ability()
 		BattleManager.BattleState.ABILITIES_SELECT:
 			pass
 		BattleManager.BattleState.TARGET_SELECT:
-			_tile_visual_manager.show_move_range(_turn_context.reachable_target_cells, grid_to_world)
+			_highlight_manager.show_move_range(_turn_context.reachable_target_cells, grid_to_world)
 		BattleManager.BattleState.RESOLVING:
-			_tile_visual_manager.clear()
+			_highlight_manager.clear()
 			if _turn_context.unit.data.has_moved && _turn_context.unit.data.has_acted:
 				_previous_cell = Vector3i(999,999,999)
 		BattleManager.BattleState.TERRAIN_TURN:

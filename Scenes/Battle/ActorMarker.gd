@@ -75,23 +75,16 @@ func _create_preview(scene: PackedScene) -> void:
 	print("[ActorMarker] Creating preview: ", scene.resource_path)
 
 	_preview_instance = scene.instantiate()
-
-	add_child(_preview_instance)
-
-	_preview_instance.position = Vector2.ZERO
-	_preview_instance.z_index = 1000
-	_preview_instance.z_as_relative = false
-
 	if _preview_instance == null:
 		print("[ActorMarker] ERROR: Could not instantiate preview")
 		return
 
-	_previewed_scene = scene
-
 	add_child(_preview_instance)
 	_preview_instance.position = Vector2.ZERO
+	_preview_instance.z_index = 1000
+	_preview_instance.z_as_relative = false
+	_previewed_scene = scene
 
-	
 
 func _clear_preview() -> void:
 	if _preview_instance != null:

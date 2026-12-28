@@ -1,24 +1,112 @@
 class_name HighlightManager
 extends Node
 
+# Selection overlays: the movement/target range and the previewed move path.
+# These are transient UI state that is redrawn on every hover and cleared on every
+# selection change. Persistent effect visuals (tints, lights, force arrows) belong
+# to TileVisualManager, which follows effect lifecycles, not selection.
+
 const HIGHLIGHT_SCENE = preload("res://Scenes/Battle/HighlightTile.tscn")
+const TILE_TINT_SHADER = preload("res://Scenes/Battle/tile_tint.gdshader")
+
+# z tiers for tile overlays, stacked bottom to top. Arrows are drawn by
+# TileVisualManager but share this ordering through highlight_z().
+enum Tier { RANGE = 1, PATH = 2, ARROW = 3 }
+
+# All overlay colors go through the tint shader, not modulate. The highlight art
+# is blue, and modulate (a multiply) can only darken it, so it can't make it
+# brighter or a different color. Range colors are a little more transparent than
+# the path so the route still stands out on top of them.
+const RANGE_COLOR := Color(0.0, 0.508, 0.913, 0.8)				# reachable tiles: bright blue
+const RANGE_INVALID_COLOR := Color(1.0, 0.2, 0.2, 0.75)		# in range but not a valid target: red
+const PATH_COLOR := Color(0.25, 1.0, 0.35, 0.9)				# route tiles: green
+const PATH_WAYPOINT_COLOR := Color(1.0, 0.8, 0.1, 0.98)		# waypoints: gold
+const PATH_INVALID_COLOR := Color(1.0, 0.15, 0.15, 0.9)		# route exceeds range: red
+
+var _grid: BattleGrid = null
+
+# range overlays, cleared on selection change
 var _active_highlights: Array[Node2D] = []
+# move-path preview overlays. Kept in a separate list so the route can be redrawn
+# on every hover without touching the range highlight underneath.
+var _active_path_highlights: Array[Node2D] = []
 
-# instantiates a highlight tile for each cell in the range dictionary
-# valid cells (true) use the default highlight color; invalid cells (false) are shown in red
+# tint materials are built once and shared by every overlay of that role
+var _materials: Dictionary = {}		# Color -> ShaderMaterial
+
+func setup(grid: BattleGrid) -> void:
+	_grid = grid
+
+# z-index for a tile overlay. Normally it's at terrain level, below actors. An
+# object-top tile sits under an object drawn at UNOCCLUDED_ACTOR_Z_INDEX, so its
+# overlay has to draw above that object instead of hiding behind it.
+func highlight_z(cell: Vector3i, tier: int) -> int:
+	return DepthOrder.overlay_z(_grid, cell, tier)
+
+# =============================================================================
+# RANGE
+# =============================================================================
+
+# cells: Vector3i -> bool. true = valid (blue), false = in range but invalid (red)
 func show_move_range(cells: Dictionary, get_world_pos: Callable) -> void:
-	clear()
+	clear_highlights()
 	for cell in cells:
-		var highlight: Node2D = HIGHLIGHT_SCENE.instantiate()
-		add_child(highlight)
-		highlight.global_position = get_world_pos.call(cell)
-		highlight.z_index = cell.z * 4 + 1
-		if cells[cell] == false:
-			highlight.modulate = Color(255, 0, 0, 0.75)
-		_active_highlights.append(highlight)
+		var color := RANGE_COLOR if cells[cell] else RANGE_INVALID_COLOR
+		_active_highlights.append(_spawn_overlay(cell, get_world_pos, Tier.RANGE, color))
 
-# removes and frees all active highlight nodes
+func clear_highlights() -> void:
+	_free_all(_active_highlights)
+
+# =============================================================================
+# MOVE PATH
+# =============================================================================
+
+# Draws the previewed route on top of the range highlight. Every tile the unit
+# will cross is shown, player-placed waypoints get their own color, and the whole
+# route turns red when it goes past the unit's range. Cleared and redrawn on every hover.
+func show_move_path(path_cells: Array, waypoint_cells: Array, get_world_pos: Callable, valid: bool = true) -> void:
+	clear_move_path()
+	for cell in path_cells:
+		var color := PATH_COLOR
+		if not valid:
+			color = PATH_INVALID_COLOR
+		elif waypoint_cells.has(cell):
+			color = PATH_WAYPOINT_COLOR
+		_active_path_highlights.append(_spawn_overlay(cell, get_world_pos, Tier.PATH, color))
+
+func clear_move_path() -> void:
+	_free_all(_active_path_highlights)
+
+# =============================================================================
+# SHARED
+# =============================================================================
+
+# clears every selection overlay (range and path)
 func clear() -> void:
-	for highlight in _active_highlights:
-		highlight.queue_free()
-	_active_highlights.clear()
+	clear_highlights()
+	clear_move_path()
+
+func _spawn_overlay(cell: Vector3i, get_world_pos: Callable, tier: int, color: Color) -> Node2D:
+	var highlight: Node2D = HIGHLIGHT_SCENE.instantiate()
+	add_child(highlight)
+	highlight.global_position = get_world_pos.call(cell)
+	highlight.z_index = highlight_z(cell, tier)
+	# reset the scene's built-in 0.47 alpha modulate so the tint's own alpha
+	# decides how opaque the overlay is
+	var sprite: CanvasItem = highlight.get_node("Sprite2D")
+	sprite.modulate = Color.WHITE
+	sprite.material = _tint_material(color)
+	return highlight
+
+func _tint_material(color: Color) -> ShaderMaterial:
+	if not _materials.has(color):
+		var mat := ShaderMaterial.new()
+		mat.shader = TILE_TINT_SHADER
+		mat.set_shader_parameter("tint", color)
+		_materials[color] = mat
+	return _materials[color]
+
+func _free_all(nodes: Array[Node2D]) -> void:
+	for node in nodes:
+		node.queue_free()
+	nodes.clear()

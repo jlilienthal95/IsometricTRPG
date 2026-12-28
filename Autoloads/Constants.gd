@@ -45,6 +45,18 @@ const Z_INDEX_LAYER_STRIDE: int = 4
 # z-index used for an actor with no occluders above it: the top of the highest
 # possible elevation layer, plus a small buffer so it draws above that layer's terrain.
 const UNOCCLUDED_ACTOR_Z_INDEX: int = MAX_ELEVATION * Z_INDEX_LAYER_STRIDE + 3
+# a tile effect sprite with no occluders: one slot under unoccluded actors, so
+# it sits beneath whoever stands on the tile
+const UNOCCLUDED_TILE_EFFECT_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX - 1
+
+# Object-top band. A walkable object's top tile has no terrain layer of its own;
+# it is drawn by the object sprite at UNOCCLUDED_ACTOR_Z_INDEX. Everything on that
+# tile has to stack above the object in this fixed order. These are the only
+# definitions; don't add raw "+n" offsets elsewhere.
+const OBJECT_TOP_EFFECT_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 1		# tile effect sprite (fire on a barrel top)
+const OBJECT_TOP_OVERLAY_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 1	# + overlay tier 1..3 (range, path, arrow) -> +2..+4
+const OBJECT_TOP_CURSOR_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 5		# above every overlay
+const OBJECT_TOP_RIDER_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 6		# a unit standing on the object, above all of it
 
 #const ARROW_TRAVEL_DISTANCE: int = 50
 
