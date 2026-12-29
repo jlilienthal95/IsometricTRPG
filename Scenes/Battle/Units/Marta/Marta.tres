@@ -10,6 +10,7 @@
 [ext_resource type="Resource" uid="uid://cxeopt4v5rj1a" path="res://Data/Abilities/Spark/Spark.tres" id="6_spark"]
 [ext_resource type="Resource" uid="uid://djf78acv3ye0q" path="res://Data/Abilities/Flame/Flame.tres" id="7_flame"]
 [ext_resource type="Resource" uid="uid://c6f6wgys31hub" path="res://Data/Abilities/Freeze/Freeze.tres" id="8_p0dbs"]
+[ext_resource type="Resource" uid="uid://ccxh7g333jcpp" path="res://Data/Abilities/Call_Wind/Call_Wind.tres" id="9_3tg16"]
 
 [sub_resource type="Resource" id="Resource_p0dbs"]
 script = ExtResource("1_ji5i0")
@@ -33,11 +34,11 @@ script = ExtResource("1_s07lb")
 name = "Marta"
 job = ExtResource("2_job")
 ai_profile_override = SubResource("Resource_p0dbs")
-base_max_mp = 150
+base_max_mp = 20
 base_move_range = 4
 current_exp = 9999
 equipped_weapon = ExtResource("3_weapon")
 equipped_armor = ExtResource("4_armor")
-granted_abilities = Array[ExtResource("3_js5hq")]([ExtResource("5_lde"), ExtResource("6_spark"), ExtResource("7_flame"), ExtResource("8_p0dbs")])
+granted_abilities = Array[ExtResource("3_js5hq")]([ExtResource("5_lde"), ExtResource("6_spark"), ExtResource("7_flame"), ExtResource("8_p0dbs"), ExtResource("9_3tg16")])
 type = 0
 metadata/_custom_type_script = "uid://ldc6ph2g5wim"

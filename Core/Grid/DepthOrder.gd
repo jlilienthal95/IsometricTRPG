@@ -5,29 +5,46 @@ extends RefCounted
 # the grid (terrain layers, actors, tile effect sprites, overlays, cursor, lights)
 # asks here instead of re-deriving "lowest occluder" and object-top offsets.
 #
-# Band layout (stride = Constants.Z_INDEX_LAYER_STRIDE = 4):
-#   elevation e terrain ............ e*4 (+ layer z_offset meta)
-#   overlays on terrain ............ e*4 + tier (range 1, path 2, arrow 3)
-#   tile effect, occluded .......... lowest_occluder*4 - 2
-#   actor, occluded ................ lowest_occluder*4 - 1
-#   tile effect, unoccluded ........ UNOCCLUDED - 1   (58)
-#   actor / object, unoccluded ..... UNOCCLUDED       (59)
-#   object-top effect .............. OBJECT_TOP_EFFECT  (60)
-#   object-top overlays ............ OBJECT_TOP_OVERLAY + tier (61-63)
-#   object-top cursor .............. OBJECT_TOP_CURSOR  (64)
-#   unit standing on an object ..... OBJECT_TOP_RIDER   (65)
+# Each elevation e owns the band [e*S, e*S + S) with S = Z_INDEX_LAYER_STRIDE (16):
+#
+#   e*S + 0 ......... terrain of elevation e (+ layer "z_offset" meta, 0..3)
+#   e*S + 1..3 ...... overlays on that terrain (range 1, path 2, arrow 3)
+#   ... spare ...
+#   O - 9 ........... tile effect sprite on a cell hidden by elevation e
+#   O - 8 ........... actor / object on that cell
+#   O - 7 ........... effect on an object's top   (object-top stack, drawn in
+#   O - 6..-4 ....... overlays on an object's top  the OBJECT's band so the whole
+#   O - 3 ........... cursor on an object's top    stack stays behind whatever
+#   O - 2 ........... unit riding on the object    hides the object)
+#
+# where O = L*S and L is the elevation of the lowest tile drawn in front of the
+# cell. With nothing in front, L = MAX_ELEVATION + 1 (the UNOCCLUDED band), so
+# occluded and unoccluded drawables follow exactly the same layout.
+# The terrain-level cursor is global, not per-cell: UNOCCLUDED_BAND_Z + SLOT_CURSOR
+# sits above ALL terrain and overlays (max MAX_ELEVATION*S + 3) and below every
+# unoccluded tile effect / actor, so it is never hidden by the tile it points at.
+#
+# Slots sit above O - S + 3 (the hidden cell's own terrain overlays at most) and
+# below O (the occluding terrain), which is why the stride needs >= 12.
+
+const SLOT_CURSOR := -10			# terrain-level cursor, unoccluded band only
+const SLOT_TILE_EFFECT := -9
+const SLOT_ACTOR := -8
+const SLOT_TOP_EFFECT := -7
+const SLOT_TOP_OVERLAY := -7		# + tier 1..3
+const SLOT_TOP_CURSOR := -3
+const SLOT_RIDER := -2
 
 static func terrain_z(elevation: int, z_offset: int = 0) -> int:
 	return elevation * Constants.Z_INDEX_LAYER_STRIDE + z_offset
 
-# an actor (unit or object) standing at cell
+# an actor (unit or object) standing at cell. A unit on an object's top rides in
+# the object's band, so a wall hiding the object hides its rider too.
 static func actor_z(grid: BattleGrid, cell: Vector3i) -> int:
-	if _is_object_top(grid, cell):
-		return Constants.OBJECT_TOP_RIDER_Z_INDEX
-	var lowest := _lowest_occluder_z(grid, cell)
-	if lowest < 0:
-		return Constants.UNOCCLUDED_ACTOR_Z_INDEX
-	return terrain_z(lowest) - 1
+	var top_base = _object_top_base(grid, cell)
+	if top_base != null:
+		return _band(grid, top_base) + SLOT_RIDER
+	return _band(grid, cell) + SLOT_ACTOR
 
 # an actor mid-step between two cells. Uses the LOWER of the two, so a unit
 # walking out from behind a wall stays behind it until it has actually arrived
@@ -35,37 +52,50 @@ static func actor_z(grid: BattleGrid, cell: Vector3i) -> int:
 static func moving_actor_z(grid: BattleGrid, from: Vector3i, to: Vector3i) -> int:
 	return mini(actor_z(grid, from), actor_z(grid, to))
 
-# a tile effect sprite (fire, ice...): one slot under an actor on the same tile,
-# except on an object top, where the surface is the object sprite itself
+# a tile effect sprite (fire, ice...): one slot under an actor on the same tile;
+# on an object top, just above the object sprite (the surface is the object)
 static func tile_effect_z(grid: BattleGrid, cell: Vector3i) -> int:
-	if _is_object_top(grid, cell):
-		return Constants.OBJECT_TOP_EFFECT_Z_INDEX
-	var lowest := _lowest_occluder_z(grid, cell)
-	if lowest < 0:
-		return Constants.UNOCCLUDED_TILE_EFFECT_Z_INDEX
-	return terrain_z(lowest) - 2
+	var top_base = _object_top_base(grid, cell)
+	if top_base != null:
+		return _band(grid, top_base) + SLOT_TOP_EFFECT
+	return _band(grid, cell) + SLOT_TILE_EFFECT
 
 # a flat overlay drawn on a tile (range/path highlight, force arrow). tier: 1..3
 static func overlay_z(grid: BattleGrid, cell: Vector3i, tier: int) -> int:
-	if _is_object_top(grid, cell):
-		return Constants.OBJECT_TOP_OVERLAY_Z_INDEX + tier
+	var top_base = _object_top_base(grid, cell)
+	if top_base != null:
+		return _band(grid, top_base) + SLOT_TOP_OVERLAY + tier
 	return terrain_z(cell.z) + tier
 
-# the selection cursor; terrain_z is its scene-authored terrain-level z
-static func cursor_z(grid: BattleGrid, cell: Vector3i, terrain_level_z: int) -> int:
-	if _is_object_top(grid, cell):
-		return Constants.OBJECT_TOP_CURSOR_Z_INDEX
-	return terrain_level_z
+# the selection cursor. On an object's top it joins that object's stack; on
+# terrain it draws above every terrain layer (see SLOT_CURSOR).
+static func cursor_z(grid: BattleGrid, cell: Vector3i) -> int:
+	var top_base = _object_top_base(grid, cell)
+	if top_base != null:
+		return _band(grid, top_base) + SLOT_TOP_CURSOR
+	return Constants.UNOCCLUDED_BAND_Z + SLOT_CURSOR
 
 # an effect light on a tile
 static func light_z(cell: Vector3i) -> int:
 	return terrain_z(cell.z)
 
-static func _is_object_top(grid: BattleGrid, cell: Vector3i) -> bool:
+# the base of the occlusion band a drawable at cell belongs to: the bottom of the
+# lowest occluding tile's elevation, or the unoccluded band if nothing is in front
+static func _band(grid: BattleGrid, cell: Vector3i) -> int:
+	var lowest := _lowest_occluder_z(grid, cell)
+	if lowest < 0:
+		return Constants.UNOCCLUDED_BAND_Z
+	return terrain_z(lowest)
+
+# for an object's stand-on (top) cell, the object's base cell; otherwise null.
+# Top cells aren't in the occlusion map: their stack is ordered by the object's.
+static func _object_top_base(grid: BattleGrid, cell: Vector3i):
 	if grid == null:
-		return false
+		return null
 	var tile := grid.get_tile(cell)
-	return tile != null and tile.is_object_top
+	if tile == null or not tile.is_object_top:
+		return null
+	return tile.object_base
 
 # elevation of the lowest tile drawn in front of cell, or -1 if none.
 # occlusion_map lists are sorted highest-first, so the lowest is last.

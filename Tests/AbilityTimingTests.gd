@@ -17,6 +17,7 @@ func run() -> void:
 	_test_frame_to_seconds_edge_cases()
 	_test_effect_impact_delay_subtracts_charge()
 	_test_effect_impact_delay_edge_cases()
+	_test_melee_hit_delay()
 
 # the exact worked example from the design spec this suite was written against:
 # a casting animation with 30 frames at 30fps, impact frame 15, must resolve
@@ -76,3 +77,11 @@ func _test_effect_impact_delay_edge_cases() -> void:
 	# the sign to know whether to wait or fire immediately
 	var negative := AbilityTiming.effect_impact_delay(6, 30.0, 1.0)
 	check(negative < 0.0, "impact delay: charge longer than impact frame yields a negative delay, not clamped to 0")
+
+# melee: impact_frame is a frame of the caster's own attack animation, at the
+# sprite's fps (Fight_Pirate frame 11 at 30fps = 0.367s, not 11 at 12fps);
+# no impact_frame falls back to the caster impact frame's delay
+func _test_melee_hit_delay() -> void:
+	check(is_equal_approx(AbilityTiming.melee_hit_delay(11, 30.0, 0.0), 11.0 / 30.0), "melee: frame 11 at the sprite's 30fps")
+	check_eq(AbilityTiming.melee_hit_delay(0, 30.0, 0.5), 0.5, "melee: no impact_frame falls back to caster impact delay")
+	check(is_equal_approx(AbilityTiming.melee_hit_delay(20, 30.0, 0.9), 20.0 / 30.0), "melee: impact_frame wins over caster impact frame")

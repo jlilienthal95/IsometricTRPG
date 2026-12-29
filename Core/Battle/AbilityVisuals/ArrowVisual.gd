@@ -5,6 +5,7 @@ extends AbilityVisual
 # rotating to face its direction of travel along the way.
 
 func travel(target_pos: Vector2, ability: AbilityData, camera: BattleCamera) -> void:
+	_start_animation(ability)	# static sprite: marks the moment the flight begins
 	var start = global_position
 	var end = target_pos
 	var distance = start.distance_to(end)

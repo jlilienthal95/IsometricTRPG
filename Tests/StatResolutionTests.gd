@@ -7,6 +7,7 @@ func _init() -> void:
 func run() -> void:
 	_test_level_math()
 	_test_stat_pipeline_step_by_step()
+	_test_base_stat_matters_at_high_level()
 	_test_no_job_defaults()
 	_test_resolve_idempotence()
 	_test_equipment_resolution()
@@ -54,6 +55,37 @@ func _test_stat_pipeline_step_by_step() -> void:
 	# authored inputs untouched — resource data integrity
 	check_eq(data.base_max_hp, 100, "resolve: base_max_hp not mutated")
 	check_eq(data.base_attack, 10, "resolve: base_attack not mutated")
+
+# base stats keep mattering at high level (the Marta bug), growth is flat and
+# job-driven, and HP/attack/defense stay in step so hits-to-kill is stable
+func _test_base_stat_matters_at_high_level() -> void:
+	var strong = TestSuite.make_unit_data(null)
+	var weak = TestSuite.make_unit_data(null)
+	weak.base_attack = 1
+	strong.current_exp = 9999	# level 21
+	weak.current_exp = 9999
+	strong.resolve()
+	weak.resolve()
+	check(strong.attack >= weak.attack * 2, "growth: a base-1 attacker stays far weaker at level 21",
+		"base %d -> %d, base 1 -> %d" % [strong.base_attack, strong.attack, weak.attack])
+
+	# job growth overrides the defaults
+	var job = JobData.new()
+	job.defense_growth = 1.0
+	var tank = TestSuite.make_unit_data(job)
+	tank.current_exp = 9999
+	tank.resolve()
+	check_eq(tank.defense, int(Constants.UNIT_BASE_DEFENSE + tank.current_lvl * 1.0), "growth: job defense_growth overrides the default")
+
+	# hits-to-kill between equal default units stays ~constant from lv1 to lv30
+	var htk := []
+	for exp in [Constants.BASE_EXP_PER_LEVEL, int(pow(30, Constants.BASE_XP_REQ_MOD) * Constants.BASE_EXP_PER_LEVEL) + 1]:
+		var u = TestSuite.make_unit_data(null)
+		u.current_exp = exp
+		u.resolve()
+		var hit: float = u.attack * float(u.attack) / (u.attack + u.defense)
+		htk.append(u.max_hp / hit)
+	check(absf(htk[0] - htk[1]) < 0.75, "growth: hits-to-kill stable lv1 vs lv30", "lv1 %.2f, lv30 %.2f" % htk)
 
 func _test_no_job_defaults() -> void:
 	var data = TestSuite.make_unit_data(null)

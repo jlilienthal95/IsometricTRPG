@@ -12,18 +12,16 @@ signal cell_changed(cell: Vector3i)
 var is_visible: bool = false
 var _is_frozen: bool = false
 var _grid: BattleGrid = null
-var _base_z: int = 0	# scene-authored z_index (terrain-level cursor)
 
 # the grid cell the cursor currently sits on. Sentinel = "nowhere yet", so the
 # first real placement always counts as a change and emits.
 var cell: Vector3i = Vector3i(999, 999, 999)
 
 # initializes the cursor with its sprite node reference and the grid (for the
-# object-top z bump). _base_z captures the scene-authored terrain-level z_index.
+# object-top z bump). z comes from DepthOrder.cursor_z, never the scene.
 func setup(grid: BattleGrid = null) -> void:
 	is_visible = _cursor.visible
 	_grid = grid
-	_base_z = z_index
 
 # moves the cursor to the given world position / grid cell, announcing the new
 # cell if it actually changed
@@ -34,11 +32,10 @@ func move_cursor(destination: Vector2, target_cell: Vector3i) -> void:
 		cell = target_cell
 		cell_changed.emit(cell)
 
-# an object-top tile sits under an object drawn at UNOCCLUDED_ACTOR_Z_INDEX, so
-# the cursor must clear that band (and the tile highlights above it) there;
-# everywhere else it stays at its normal terrain-level z.
+# on an object-top tile the cursor joins the object's stack; everywhere else it
+# draws above all terrain (DepthOrder.cursor_z)
 func _cursor_z(target_cell: Vector3i) -> int:
-	return DepthOrder.cursor_z(_grid, target_cell, _base_z)
+	return DepthOrder.cursor_z(_grid, target_cell)
 
 func hide_cursor() -> void:
 	if is_visible:

@@ -52,6 +52,42 @@ func check_not_null(value, label: String) -> void:
 func skip(label: String, reason: String) -> void:
 	results.append({ "label": label + " [SKIPPED]", "passed": true, "detail": reason })
 
+# every file under dir (recursive) whose name ends with one of exts, skipping
+# hidden folders (.godot) and any path containing one of skip_prefixes
+static func list_files(dir_path: String, exts: Array, skip_prefixes: Array = []) -> Array[String]:
+	var found: Array[String] = []
+	for prefix in skip_prefixes:
+		if dir_path.begins_with(prefix):
+			return found
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return found
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		var path := dir_path.path_join(entry)
+		if dir.current_is_dir():
+			if not entry.begins_with("."):
+				found.append_array(list_files(path, exts, skip_prefixes))
+		else:
+			for ext in exts:
+				if entry.ends_with(ext):
+					found.append(path)
+					break
+		entry = dir.get_next()
+	dir.list_dir_end()
+	found.sort()
+	return found
+
+# waits up to timeout seconds for condition to become true; returns whether it did
+func wait_until(condition: Callable, timeout: float) -> bool:
+	var deadline := Time.get_ticks_msec() + int(timeout * 1000.0)
+	while not condition.call():
+		if Time.get_ticks_msec() > deadline:
+			return false
+		await get_tree().process_frame
+	return true
+
 func passed_count() -> int:
 	var n = 0
 	for r in results:

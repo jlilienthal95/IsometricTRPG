@@ -23,37 +23,55 @@ func score_each(candidates: Array[ActionCandidate], context: AIContext) -> Array
 	# return scored candidates	
 	return candidates
 	
-# determine rough expected damage from action and score candidate based on that
+# determine rough expected damage from action and score candidate based on that.
+# A line ability sums its expected damage over every opposing unit on the line.
 func calc_damage(candidate: ActionCandidate, context: AIContext) -> float:
 	var caster: Unit = context.acting_unit
-	var target: BattleActor = context.grid.get_actor_at(candidate.target_cell)
 	var ability: AbilityData = candidate.ability
-	
-	if target == null or ability == null:
+	if ability == null:
 		return 0.0
-	
-	var max_power: int = int(ability.base_power * caster.data.attack)
-	var variance: int = int(max_power * Constants.POWER_VARIANCE)
-	var max_crit_chance: float =  Constants.BASE_CRIT_CHANCE + ability.base_crit_chance
-	
-	var expected_raw: int = int(max_power - (variance * 0.5))
 
-	var damage: float = maxf(0.0, expected_raw - target.data.defense)
-	if target.data.elemental_affinities.has(ability.element):
-		damage *= target.data.elemental_affinities[ability.element]
-	
-	#normalized damage estimates
-	var normal_damage: float = damage * (1.0 - max_crit_chance)
-	var crit_damage: float = (damage * Constants.CRIT_MULTIPLIER) * max_crit_chance
-	
+	var targets: Array[BattleActor] = []
+	if AbilityLine.is_line_ability(ability):
+		# the line is cast from wherever the unit stands when it acts
+		var origin: Vector3i = caster.grid_position if candidate.acts_first else candidate.move_cell
+		var direction := AbilityLine.direction_to(origin, candidate.target_cell)
+		for cell in AbilityLine.cells(context.grid, origin, direction, ability):
+			for actor in context.grid.get_actors_stacked_at(cell):
+				if actor is Unit and actor != caster and actor.is_alive() and not _is_ally(caster, actor):
+					targets.append(actor)
+	else:
+		var target: BattleActor = context.grid.get_actor_at(candidate.target_cell)
+		if target != null:
+			targets.append(target)
+
+	var normal_damage := 0.0
+	var crit_damage := 0.0
+	for target in targets:
+		var split := _expected_against(caster, target, ability)
+		normal_damage += split[0]
+		crit_damage += split[1]
+
 	candidate.expected_damage["normal_damage"] = normal_damage
 	candidate.expected_damage["crit_damage"] = crit_damage
-	
-	
-	var normalized_damage: float = normal_damage + crit_damage
-	
+
 	# (damage if no crit * probability of no crit) + (damage if crit * probability of crit)
-	return snappedf(normalized_damage, 0.01)
+	return snappedf(normal_damage + crit_damage, 0.01)
+
+# [normal share, crit share] of the expected damage of one hit on one target
+func _expected_against(caster: Unit, target: BattleActor, ability: AbilityData) -> Array:
+	var max_power: int = int(ability.base_power * caster.data.attack)
+	var variance: int = int(max_power * Constants.POWER_VARIANCE)
+	var max_crit_chance: float = Constants.BASE_CRIT_CHANCE + ability.base_crit_chance
+	var expected_raw: int = int(max_power - (variance * 0.5))
+	# same mitigation as a real hit (ActionResolver), so the AI's estimate can't drift
+	var damage: float = ActionResolver.final_damage(
+		expected_raw * ActionResolver.mitigation(caster.data.attack, target, ability.element),
+		target, ability.element)
+	return [damage * (1.0 - max_crit_chance), (damage * Constants.CRIT_MULTIPLIER) * max_crit_chance]
+
+func _is_ally(a: Unit, b: Unit) -> bool:
+	return BattleManager.player_units.has(a) == BattleManager.player_units.has(b)
 
 # considerations can opt out entirely (cheap gate before scoring)
 func is_relevant(context: AIContext) -> bool:

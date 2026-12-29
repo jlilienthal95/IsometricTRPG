@@ -1,19 +1,17 @@
 class_name MagnetisedHandler
 extends EffectHandler
 
-# Stub handler for MAGNETISED — registered so the effect system has full coverage,
-# with no behavior yet. Implement the hooks below as the effect is designed.
+# MAGNETISED: Magnetic charge on a metal tile or a unit in metal gear. Magnetics is in
+# progress: decide here whether it pulls/pushes along LINE propagation and how
+# it pairs with INDUCTION.
+#
+# Behavior comes from the config below through the generic EffectHandler
+# pipeline. Override a hook (_resolve_unit, _resolve_tile, on_unit_turn_end,
+# on_actor_entered_tile...) only for what the config can't express, and call
+# super. EffectConfig marks which fields are live today and which are reserved.
 
 const EFFECT = EffectId.Id.MAGNETISED
 
-func _resolve_unit(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_object(object: BattleObject, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func on_unit_turn_end(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
+func get_effect_config() -> EffectConfig:
+	var config := EffectConfig.new()
+	return config

@@ -36,7 +36,7 @@ caster_impact_frame_overrides = Dictionary[int, int]({
 1: 9
 })
 base_max_mp = 10
-base_attack = 9
+base_attack = 18
 base_jump_height = 1
 current_exp = 5000
 equipped_weapon = ExtResource("3_weapon")

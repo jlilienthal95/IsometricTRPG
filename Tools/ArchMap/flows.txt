@@ -268,7 +268,7 @@ loop For each step in the sequence
   > Restores cached terrain for reversible effects, then calls the handler's on_removed hook.
 
 == effect_tick | One effect tick
-> What a handler does each tick. All behaviour is configured per effect by get_propagation_config() (PropagationConfig); handlers only act through context.executor.
+> What a handler does each tick. All behaviour is configured per effect by get_effect_config() (EffectConfig); handlers only act through context.executor.
 - Count the tick, decrement rounds  @ref EffectExecutor.process_tick
 - Handler resolve  @ref EffectHandler.resolve
   - Neutralized by something on the target? Remove  @ref EffectExecutor.remove_effect
@@ -284,7 +284,7 @@ loop For each step in the sequence
     - Damage over time  @ref EffectHandler._resolve_actor_damage
       > Amount from EffectDamageResolver (base * multiplier, weaknesses, +/- variance).
 - Expire when rounds reach 0  @ref EffectExecutor.remove_effect
-- Effect definitions live in the per-effect handlers  @ref EffectHandler.get_propagation_config
+- Effect definitions live in the per-effect handlers  @ref EffectHandler.get_effect_config
   > See Resources/Effects/Handlers/*Handler.gd and EffectRules (neutralize map, susceptible terrain, durations, thresholds).
 
 == end_turn | Ending a turn

@@ -46,25 +46,26 @@ func apply_effect(target, effect_id: EffectId.Id, ticks: int = -1) -> void:
 	
 	var is_new = not target.has_effect(effect_id)  # check BEFORE applying
 	target.apply_effect(effect_id, ticks)
-	print("applying effect")
+	if not is_new:
+		return	# a refresh: no new visuals, no second immediate resolve
 	var has_visuals: bool = EffectRegistry.has_visuals(effect_id)
-	
-	if is_new and has_visuals:
-		# only emit and play visual for genuinely new effects
-		if target is BattleTileData:
+
+	if target is BattleTileData:
+		# visuals only gate presentation; whether the effect does its work does not
+		if has_visuals:
 			BattleEvents.tile_effect_applied.emit(target, effect_id, func(): await _play_apply_animation(target, effect_id))
-			# run the handler immediately on first application so instant
-			# propagation, entry reactions etc. fire without waiting for
-			# the next terrain turn tick
-			var instance = target.get_effect(effect_id)
-			if instance != null:
-				var handler = EffectRegistry.get_handler(effect_id)
-				if handler != null:
-					var context = EffectContext.create(_grid, _unit_mover, self)
-					await handler.resolve(target, instance, context)
-		else:
-			BattleEvents.effect_applied.emit(target, effect_id)
-			await _play_apply_animation(target, effect_id)
+		# run the handler immediately on first application so instant
+		# propagation, conversion etc. fire without waiting for the next
+		# terrain turn tick
+		var instance = target.get_effect(effect_id)
+		if instance != null:
+			var handler = EffectRegistry.get_handler(effect_id)
+			if handler != null:
+				var context = EffectContext.create(_grid, _unit_mover, self)
+				await handler.resolve(target, instance, context)
+	elif has_visuals:
+		BattleEvents.effect_applied.emit(target, effect_id)
+		await _play_apply_animation(target, effect_id)
 
 # calls apply effect once for the unit and once for the tile it occupies
 func apply_effect_to_unit_and_tile(unit: Unit, effect_id: EffectId.Id, context: EffectContext) -> void:
@@ -84,7 +85,7 @@ func remove_effect(target, effect_id: EffectId.Id, reason: RemovalReason = Remov
 	if handler != null and instance != null:
 		# a reversible terrain effect restores the tile's cached terrain as it
 		# leaves (declarative — any such effect just sets the config flag)
-		if target is BattleTileData and handler.get_propagation_config().reverts_terrain_on_removal:
+		if target is BattleTileData and handler.get_effect_config().reverts_terrain_on_removal:
 			target.restore_base_terrain()
 			if _tile_visual_manager != null:
 				_tile_visual_manager.refresh(target)

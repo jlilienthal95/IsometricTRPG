@@ -32,6 +32,9 @@ enum SpeedRank { SLOW, NORMAL, FAST }
 # =============================================================================
 @export var scene: PackedScene = null
 
+# per caster animation: the frame where the unit TRIGGERS an ability's effect
+# (a staff hitting the ground, an arrow leaving the bow). Effects spawn here.
+# Not when the ability strikes: that's AbilityData.impact_frame.
 @export var caster_impact_frames: Dictionary[AbilityData.UnitAnimation, int] = {
 	AbilityData.UnitAnimation.ATTACK: 0,
 	AbilityData.UnitAnimation.CAST_SPELL: 0,
@@ -42,6 +45,12 @@ enum SpeedRank { SLOW, NORMAL, FAST }
 @export var mp_modifier: float = 1.0
 @export var attack_modifier: float = 1.0
 @export var defense_modifier: float = 1.0
+
+# --- per-level growth (flat amount added each level; defaults = Constants) ---
+@export var hp_growth: float = Constants.UNIT_HP_PER_LEVEL
+@export var mp_growth: float = Constants.UNIT_MP_PER_LEVEL
+@export var attack_growth: float = Constants.UNIT_ATTACK_PER_LEVEL
+@export var defense_growth: float = Constants.UNIT_DEFENSE_PER_LEVEL
 
 @export var ai_profile: AIProfile
 

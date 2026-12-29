@@ -299,7 +299,7 @@ func _hover_tile_section(tile: BattleTileData) -> Array[String]:
 	# base_terrain_type is only meaningful while a reversible conversion is active
 	for inst in tile.active_effects:
 		var handler = EffectRegistry.get_handler(inst.effect_id)
-		if handler != null and handler.get_propagation_config().reverts_terrain_on_removal:
+		if handler != null and handler.get_effect_config().reverts_terrain_on_removal:
 			head += _c(C_DIM, "  (was %s)" % _terrain_name(tile.base_terrain_type))
 			break
 	var flags: Array[String] = []
@@ -321,7 +321,7 @@ func _hover_effects_section(tile: BattleTileData) -> Array[String]:
 func _describe_tile_effect(inst: EffectInstance) -> String:
 	var parts: Array[String] = [_c(C_FX, _effect_name(inst.effect_id))]
 	var handler = EffectRegistry.get_handler(inst.effect_id)
-	var config: PropagationConfig = handler.get_propagation_config() if handler != null else null
+	var config: EffectConfig = handler.get_effect_config() if handler != null else null
 
 	# how many more ticks until this effect ends, and how it ends. Mirrors
 	# EffectHandler._resolve_tile_propagation: decrement-first effects end when

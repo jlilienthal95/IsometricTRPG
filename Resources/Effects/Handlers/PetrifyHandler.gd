@@ -1,19 +1,18 @@
 class_name PetrifyHandler
 extends EffectHandler
 
-# Stub handler for PETRIFY — registered so the effect system has full coverage,
-# with no behavior yet. Implement the hooks below as the effect is designed.
+# PETRIFY: Turned to stone: takes no turns and counts as defeated for win/loss
+# checks until cured. Permanent until removed.
+#
+# Behavior comes from the config below through the generic EffectHandler
+# pipeline. Override a hook (_resolve_unit, _resolve_tile, on_unit_turn_end,
+# on_actor_entered_tile...) only for what the config can't express, and call
+# super. EffectConfig marks which fields are live today and which are reserved.
 
 const EFFECT = EffectId.Id.PETRIFY
 
-func _resolve_unit(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_object(object: BattleObject, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func on_unit_turn_end(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
+func get_effect_config() -> EffectConfig:
+	var config := EffectConfig.for_unit_status()
+	config.skips_turn = true
+	config.counts_as_defeated = true
+	return config

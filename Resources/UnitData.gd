@@ -118,6 +118,11 @@ func resolve_abilities() -> void:
 			if ability != null and not abilities.has(ability):
 				abilities.append(ability)
 
+# units default to the unit HP scale, not BattleActorData's object-sized 100
+# (base_max_hp is declared there; an authored value in a .tres still wins)
+func _init() -> void:
+	base_max_hp = Constants.UNIT_BASE_HP
+
 # computes all battle stats from base stats + job modifiers.
 # base_* fields are read-only inputs here — resolve_stats() is idempotent and
 # safe to call repeatedly (e.g. after a mid-battle job change).
@@ -129,12 +134,17 @@ func resolve_stats() -> void:
 	var atk_mod: float = job.attack_modifier if job else 1.0
 	var def_mod: float = job.defense_modifier if job else 1.0
 
-	# each scaling stat = base * job modifier + a flat per-level growth term.
+	# each scaling stat = base * job modifier + level * the job's flat growth
+	# (Constants.UNIT_*_PER_LEVEL when there's no job).
 	# an authored HP override wins outright and skips both the mod and the growth.
-	max_hp = max_hp_override if max_hp_override > 0 else int((base_max_hp * hp_mod) + (current_lvl * Constants.UNIT_HP_PER_LEVEL))
-	max_mp = int((base_max_mp * mp_mod) + (current_lvl * Constants.UNIT_MP_PER_LEVEL))
-	attack = int((base_attack * atk_mod) + (current_lvl * Constants.UNIT_ATTACK_PER_LEVEL))
-	defense = int((base_defense * def_mod) + (current_lvl * Constants.UNIT_DEFENSE_PER_LEVEL))
+	var hp_growth: float = job.hp_growth if job else Constants.UNIT_HP_PER_LEVEL
+	var mp_growth: float = job.mp_growth if job else Constants.UNIT_MP_PER_LEVEL
+	var atk_growth: float = job.attack_growth if job else Constants.UNIT_ATTACK_PER_LEVEL
+	var def_growth: float = job.defense_growth if job else Constants.UNIT_DEFENSE_PER_LEVEL
+	max_hp = max_hp_override if max_hp_override > 0 else _grown(base_max_hp, hp_mod, hp_growth)
+	max_mp = _grown(base_max_mp, mp_mod, mp_growth)
+	attack = _grown(base_attack, atk_mod, atk_growth)
+	defense = _grown(base_defense, def_mod, def_growth)
 	current_hp = max_hp
 	current_mp = max_mp
 
@@ -146,6 +156,9 @@ func resolve_stats() -> void:
 	for element:ElementData.Element in elemental_affinities:
 		if elemental_affinities[element] > 1.0:
 			elemental_weaknesses.append(element)
+
+func _grown(base: int, job_mod: float, growth: float) -> int:
+	return int(base * job_mod + current_lvl * growth)
 
 # =============================================================================
 # EFFECTS

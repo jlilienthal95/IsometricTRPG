@@ -1,8 +1,8 @@
 class_name WindyHandler
 extends EffectHandler
 
-# Stub handler for WINDY — registered so the effect system has full coverage,
-# with no behavior yet. Implement the hooks below as the effect is designed.
+# WINDY: a gust on a tile. An actor entering it is FEATHERed and pushed along
+# the gust's direction until it leaves the windy tiles (ForcedMovement PUSH).
 
 const EFFECT = EffectId.Id.WINDY
 # TODO: damage scaling
@@ -19,9 +19,9 @@ func _build_push() -> ForcedMovement:
 	force.configure_sequence = MovementEasing.gust
 	return force
 
-func get_propagation_config() -> PropagationConfig:
-	var config = PropagationConfig.new()
-	config.style = PropagationStyle.NONE
+func get_effect_config() -> EffectConfig:
+	var config = EffectConfig.new()
+	config.propagation_style = PropagationStyle.NONE
 	config.has_visual_effects = true
 	config.spreads_to_occupants = false
 	return config

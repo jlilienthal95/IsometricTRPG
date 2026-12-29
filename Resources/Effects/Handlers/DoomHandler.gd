@@ -1,19 +1,16 @@
 class_name DoomHandler
 extends EffectHandler
 
-# Stub handler for DOOM — registered so the effect system has full coverage,
-# with no behavior yet. Implement the hooks below as the effect is designed.
+# DOOM: A countdown: when the duration runs out, the unit falls.
+#
+# Behavior comes from the config below through the generic EffectHandler
+# pipeline. Override a hook (_resolve_unit, _resolve_tile, on_unit_turn_end,
+# on_actor_entered_tile...) only for what the config can't express, and call
+# super. EffectConfig marks which fields are live today and which are reserved.
 
 const EFFECT = EffectId.Id.DOOM
 
-func _resolve_unit(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_object(object: BattleObject, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func on_unit_turn_end(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
+func get_effect_config() -> EffectConfig:
+	var config := EffectConfig.for_unit_status()
+	config.ko_on_expire = true
+	return config

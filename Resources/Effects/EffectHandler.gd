@@ -64,24 +64,28 @@ func resolve(target, instance: EffectInstance, context: EffectContext) -> void:
 # TYPE-SPECIFIC HOOKS — override in subclasses
 # =============================================================================
 
+# Default unit/object behavior is config-driven: damage and/or heal over time.
+# Override only for behavior the config can't express (and call super).
 @warning_ignore("unused_parameter")
 func _resolve_unit(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
 	await _resolve_actor_damage(unit, context)
+	await _resolve_actor_heal(unit, context)
 
 @warning_ignore("unused_parameter")
 func _resolve_object(object: BattleObject, instance: EffectInstance, context: EffectContext) -> void:
 	await _resolve_actor_damage(object, context)
+	await _resolve_actor_heal(object, context)
 
 func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
 	# if instant terrain conversion is necessary (like frozen), call conversion
-	if get_propagation_config().converts_instantly:
+	if get_effect_config().converts_instantly:
 		_call_tile_conversion(tile, context)
 		
-	if get_propagation_config().style != PropagationStyle.NONE:
+	if get_effect_config().propagation_style != PropagationStyle.NONE:
 		await _resolve_tile_propagation(tile, instance, context)
 		
 func on_unit_turn_end(actor, instance: EffectInstance, context: EffectContext) -> void:
-	var config = get_propagation_config()
+	var config = get_effect_config()
 	if config.spreads_to_tile_on_turn_end:
 		var tile = context.grid.get_tile(actor.grid_position)
 		if tile != null:
@@ -90,16 +94,18 @@ func on_unit_turn_end(actor, instance: EffectInstance, context: EffectContext) -
 				await _spread_effect(tile, get_effect_id(), context)
 	await _dispatch_turn_end(actor, instance, context)
 # =============================================================================
-# PROPAGATION — generic spreading pipeline, driven by subclass overrides
+# CONFIG + PROPAGATION — generic pipeline, driven by get_effect_config()
 # =============================================================================
 
-# override to configure propagation behavior for this effect
-func get_propagation_config() -> PropagationConfig:
-	return PropagationConfig.new()
-	
+# override to describe this effect (propagation, damage, healing, conversion,
+# stats, turn control...). See EffectConfig for every knob and which are live.
+func get_effect_config() -> EffectConfig:
+	return EffectConfig.new()
+
 @warning_ignore("unused_parameter")
 func on_actor_entered_tile(actor: BattleActor, tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	await _spread_effect(actor, get_effect_id(), context)
+	if get_effect_config().spreads_on_entry:
+		await _spread_effect(actor, get_effect_id(), context)
 
 func on_tile_event(tile: BattleTileData, event: TileEvent, instance: EffectInstance, context: EffectContext) -> void:
 	pass
@@ -127,7 +133,7 @@ func _on_neighbor_tick(tile: BattleTileData, neighbor_tile: BattleTileData, cont
 # and occupant spreading. subclasses only need to override the hooks above.
 func _resolve_tile_propagation(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
 	var effect_id = get_effect_id()
-	var config = get_propagation_config()
+	var config = get_effect_config()
 
 	# decrement-first effects expire before propagating — prevents instant effects re-spreading
 	if config.decrement_before_propagation:
@@ -138,7 +144,7 @@ func _resolve_tile_propagation(tile: BattleTileData, instance: EffectInstance, c
 			await _on_threshold_reached(tile, context)
 			await context.executor.remove_effect(tile, effect_id, EffectExecutor.RemovalReason.EXPIRED)
 			# TODO: tile conversion goes here
-			if get_propagation_config().converts_on_threshold:
+			if get_effect_config().converts_on_threshold:
 				_call_tile_conversion(tile, context)
 			return
 	else:
@@ -149,7 +155,7 @@ func _resolve_tile_propagation(tile: BattleTileData, instance: EffectInstance, c
 			@warning_ignore("redundant_await")
 			await _on_threshold_reached(tile, context)
 			await context.executor.remove_effect(tile, effect_id, EffectExecutor.RemovalReason.EXPIRED)
-			if get_propagation_config().converts_on_threshold:
+			if get_effect_config().converts_on_threshold:
 				_call_tile_conversion(tile, context)
 			return
 
@@ -160,7 +166,7 @@ func _resolve_tile_propagation(tile: BattleTileData, instance: EffectInstance, c
 		return
 
 	var susceptible = EffectRules.SUSCEPTIBLE_TERRAIN.get(effect_id, [])
-	match config.style:
+	match config.propagation_style:
 		EffectHandler.PropagationStyle.GRADUAL:
 			var new_cells = PropagationEngine.propagate_gradual(
 				[tile.cell], context.grid, susceptible,
@@ -201,8 +207,10 @@ func _resolve_tile_propagation(tile: BattleTileData, instance: EffectInstance, c
 
 @warning_ignore("unused_parameter")
 func _resolve_actor_damage(actor: BattleActor, context: EffectContext) -> void:
-	var config = get_propagation_config()
+	var config = get_effect_config()
 	if not config.deals_damage:
+		return
+	if actor is BattleObject and not config.damages_objects:
 		return
 	var base_amount = int(Constants.BASE_DAMAGE_UNIT * config.damage_multiplier)
 	if config.respects_weaknesses and actor.data.weaknesses.has(get_effect_id()):
@@ -210,6 +218,14 @@ func _resolve_actor_damage(actor: BattleActor, context: EffectContext) -> void:
 	var damage = EffectDamageResolver.resolve(actor, get_effect_id(), base_amount)
 	@warning_ignore("redundant_await")
 	await context.executor.apply_damage(actor,damage)
+
+func _resolve_actor_heal(actor: BattleActor, context: EffectContext) -> void:
+	var config = get_effect_config()
+	if not config.heals or config.heal_multiplier <= 0.0:
+		return
+	var amount = int(Constants.BASE_DAMAGE_UNIT * config.heal_multiplier)
+	@warning_ignore("redundant_await")
+	await context.executor.apply_heal(actor, amount)
 
 # safe spread — applies effect to target only if it doesn't already have it.
 # use this instead of context.executor.apply_effect directly when spreading
@@ -242,7 +258,7 @@ func _dispatch_turn_end(actor, instance: EffectInstance, context: EffectContext)
 		await _resolve_object(actor, instance, context)
 
 func _call_tile_conversion(tile: BattleTileData, context: EffectContext) -> void:
-	var config = get_propagation_config()
+	var config = get_effect_config()
 	# reversible conversions cache the tile's previous terrain so it can be
 	# restored when this effect is removed (see EffectExecutor.remove_effect)
 	context.executor.convert_terrain(tile, config.converts_terrain, config.reverts_terrain_on_removal)

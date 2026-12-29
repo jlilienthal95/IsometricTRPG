@@ -36,10 +36,12 @@ var active_effects: Array[EffectInstance] = []
 var _grid_ref: BattleGrid = null	# set by BattleGrid when the tile is created
 
 # True for the synthetic stand-on tile a walkable object provides. Such a tile
-# has no terrain layer of its own and sits visually ON TOP of an object drawn at
-# UNOCCLUDED_ACTOR_Z_INDEX, so overlays on it (highlight, cursor) must draw ABOVE
-# that band instead of at terrain level, or they hide behind the object.
+# has no terrain layer of its own and sits visually ON TOP of the object sprite,
+# so everything on it (effects, highlights, cursor, a rider) draws in the
+# object's z band, above the object (see DepthOrder).
 var is_object_top: bool = false
+# for an object top: the cell of the object it sits on (its z band follows the object's)
+var object_base: Vector3i = Vector3i.ZERO
 
 # The terrain this tile falls back to when a REVERSIBLE conversion is undone
 # (e.g. FROZEN melting back off ICE). A reversible conversion caches the real

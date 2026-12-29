@@ -22,6 +22,7 @@ const RANGE_INVALID_COLOR := Color(1.0, 0.2, 0.2, 0.75)		# in range but not a va
 const PATH_COLOR := Color(0.25, 1.0, 0.35, 0.9)				# route tiles: green
 const PATH_WAYPOINT_COLOR := Color(1.0, 0.8, 0.1, 0.98)		# waypoints: gold
 const PATH_INVALID_COLOR := Color(1.0, 0.15, 0.15, 0.9)		# route exceeds range: red
+const AFFECTED_COLOR := Color(1.0, 0.55, 0.1, 0.9)				# tiles an ability will hit: orange
 
 var _grid: BattleGrid = null
 
@@ -37,9 +38,9 @@ var _materials: Dictionary = {}		# Color -> ShaderMaterial
 func setup(grid: BattleGrid) -> void:
 	_grid = grid
 
-# z-index for a tile overlay. Normally it's at terrain level, below actors. An
-# object-top tile sits under an object drawn at UNOCCLUDED_ACTOR_Z_INDEX, so its
-# overlay has to draw above that object instead of hiding behind it.
+# z-index for a tile overlay. Normally it's at terrain level, below actors. On an
+# object-top tile it draws in the object's top stack, above the object sprite
+# (see DepthOrder).
 func highlight_z(cell: Vector3i, tier: int) -> int:
 	return DepthOrder.overlay_z(_grid, cell, tier)
 
@@ -73,6 +74,13 @@ func show_move_path(path_cells: Array, waypoint_cells: Array, get_world_pos: Cal
 		elif waypoint_cells.has(cell):
 			color = PATH_WAYPOINT_COLOR
 		_active_path_highlights.append(_spawn_overlay(cell, get_world_pos, Tier.PATH, color))
+
+# the tiles a chosen ability will hit (e.g. a whole line), drawn over the range
+# highlight on the path tier. Cleared by clear_move_path / clear.
+func show_affected_cells(cells: Array, get_world_pos: Callable) -> void:
+	clear_move_path()
+	for cell in cells:
+		_active_path_highlights.append(_spawn_overlay(cell, get_world_pos, Tier.PATH, AFFECTED_COLOR))
 
 func clear_move_path() -> void:
 	_free_all(_active_path_highlights)

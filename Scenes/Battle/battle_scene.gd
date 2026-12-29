@@ -404,6 +404,8 @@ func _on_cursor_cell_changed(cell: Vector3i) -> void:
 
 	if BattleManager.current_state == BattleManager.BattleState.MOVE_SELECT:
 		_update_move_preview(cell)
+	elif BattleManager.current_state == BattleManager.BattleState.TARGET_SELECT:
+		_update_target_preview(cell)
 
 # Draws the route the unit would take to the hovered cell — through any placed
 # waypoints — so the player sees exactly which tiles (and hazards) they'll cross
@@ -418,6 +420,17 @@ func _update_move_preview(cell: Vector3i) -> void:
 	for step in plan["steps"]:
 		path_cells.append(step.cell)
 	_highlight_manager.show_move_path(path_cells, plan["waypoint_cells"], grid_to_world, plan["valid"])
+
+# Line abilities: hovering any tile of a direction's line marks that whole line
+# as the tiles the ability will hit. Anything else clears the preview.
+func _update_target_preview(cell: Vector3i) -> void:
+	if _turn_context == null or _turn_context.ability_lines.is_empty():
+		return
+	var line := _turn_context.line_for_cell(cell)
+	if line.is_empty():
+		_highlight_manager.clear_move_path()
+		return
+	_highlight_manager.show_affected_cells(line, grid_to_world)
 
 # routes cell selection to the appropriate BattleManager action based on current state
 func _on_cell_selected(cell: Vector2i) -> void:
@@ -519,6 +532,8 @@ func _on_battle_state_changed(new_state: BattleManager.BattleState) -> void:
 			pass
 		BattleManager.BattleState.TARGET_SELECT:
 			_highlight_manager.show_move_range(_turn_context.reachable_target_cells, grid_to_world)
+			# the cursor may already sit on a line: preview it without waiting for a move
+			_update_target_preview(_cursor.cell)
 		BattleManager.BattleState.RESOLVING:
 			_highlight_manager.clear()
 			if _turn_context.unit.data.has_moved && _turn_context.unit.data.has_acted:

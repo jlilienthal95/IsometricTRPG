@@ -12,19 +12,26 @@ const EFFECT = EffectId.Id.FROZEN
 # unit's own turn-ends thaw it out.
 const THAW_TURNS: int = 2
 
-func get_propagation_config() -> PropagationConfig:
-	var config = PropagationConfig.new()
+func get_effect_config() -> EffectConfig:
+	var config = EffectConfig.new()
 	
-	config.style = EffectHandler.PropagationStyle.GRADUAL
+	config.propagation_style = EffectHandler.PropagationStyle.GRADUAL
 	config.propagates_vertically = true
 	config.decrement_before_propagation = false
 	config.spreads_to_occupants = true
 	config.spreads_to_tile_on_turn_end = false
+	# FROZEN does NOT catch a passer-by: walking or sliding across ice mid-move
+	# must not freeze you. Only a unit STILL on the tile when the terrain turn
+	# ticks (it ended its turn there) freezes, via spreads_to_occupants.
+	config.spreads_on_entry = false
+	# on a unit, on_unit_turn_end runs the thaw clock itself (THAW_TURNS)
+	config.manages_own_duration = true
 	config.spreads_to_liquid_only = true
 	config.min_ticks_before_spread = 1
 	
 	config.deals_damage = true
 	config.damage_multiplier = 0.4
+	config.damages_objects = false	# cold hurts units; a frozen barrel just stays frozen
 	config.damage_on_apply = false
 	config.damage_every_tick = true
 	config.respects_weaknesses = true
@@ -42,15 +49,6 @@ func get_propagation_config() -> PropagationConfig:
 func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
 	await context.executor.apply_effect(tile, EffectId.Id.SLIPPERY)
 	await super._resolve_tile(tile, instance, context)
-
-# FROZEN does NOT catch a passer-by. Unlike fire, merely walking or sliding
-# across an icy tile mid-move must not apply the effect — a unit only becomes
-# frozen if it is STILL on the tile when the terrain turn ticks (i.e. it ended
-# its turn there), which the generic occupant spread in _resolve_tile_propagation
-# handles. So the default on-entry spread is deliberately suppressed here.
-@warning_ignore("unused_parameter")
-func on_actor_entered_tile(actor: BattleActor, tile: BattleTileData, instance: EffectInstance, context) -> void:
-	pass
 
 # A frozen unit stays frozen solid while it stands on ice (the tile keeps it
 # permanent), but begins to thaw the moment it's off the ice — breaking free

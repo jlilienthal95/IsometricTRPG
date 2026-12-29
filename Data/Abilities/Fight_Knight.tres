@@ -9,4 +9,5 @@ ability_id = 1
 description = "A basic attack. Hits anything in a one tile range."
 ability_force = 2
 max_elevation_difference = 1
+impact_frame = 20
 metadata/_custom_type_script = "uid://dwsnvmlbqqnbs"

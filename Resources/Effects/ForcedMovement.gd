@@ -43,7 +43,6 @@ func execute(actor: BattleActor, direction: Vector3i, max_tiles: int, context: E
 	var path: Array[MovementStep] = result["path"]
 	var crashed: bool = result["crashed"]
 	
-	print("path: ", path)
 	# always run as a movement sequence — even the empty (fall-in-place) case, so
 	# routing it through the mover still aborts an in-progress walk (a shoved unit
 	# can't keep strolling to where it was going).

@@ -18,18 +18,36 @@ func _calc_damage(caster: Unit, target, ability: AbilityData) -> Array:
 	# local variable makes the later maxi() call a runtime crash in GDScript
 	var max_power: int = int(ability.base_power * caster.data.attack)
 	var variance: int = int(max_power * Constants.POWER_VARIANCE)
-	var raw: int = randi_range(max_power - variance, max_power)
+	var raw: float = randi_range(max_power - variance, max_power)
 	var is_critical: bool = false
 
 	if randf() < (Constants.BASE_CRIT_CHANCE + ability.base_crit_chance):
-		raw = int(raw * Constants.CRIT_MULTIPLIER)
+		raw *= Constants.CRIT_MULTIPLIER
 		is_critical = true
 
-	# computed defense (job-modified), never base_defense — base stats are
-	# authoring inputs, all combat math reads resolved stats
-	var mitigated: int = maxi(0, raw - target.data.defense)
+	return [final_damage(raw * mitigation(caster.data.attack, target, ability.element), target, ability.element), is_critical]
 
-	if target.data.elemental_affinities.has(ability.element):
-		mitigated = int(mitigated * target.data.elemental_affinities[ability.element])
+# =============================================================================
+# SHARED DAMAGE MATH (also used by the AI's ExpectedDamage estimate)
+# =============================================================================
 
-	return [mitigated, is_critical]
+# fraction of the raw hit that gets through: attack / (attack + defense).
+# Defense is weighed against the attacker, never subtracted flat, so equal
+# attack and defense halve the hit (flat subtraction zeroed it), a target with
+# no defense takes it all, and a much stronger defender shrinks it a lot
+# without ever reaching zero. Elemental affinity multiplies on top
+# (0 = total resistance, 2 = double damage).
+static func mitigation(attack: float, target, element) -> float:
+	var defense: float = maxf(0.0, target.data.defense) * Constants.DEFENSE_WEIGHT
+	var ratio: float = 1.0 if attack + defense <= 0.0 else attack / (attack + defense)
+	return ratio * affinity(target, element)
+
+static func affinity(target, element) -> float:
+	return target.data.elemental_affinities.get(element, 1.0)
+
+# rounds a mitigated hit to whole damage. A landed hit always deals at least 1,
+# unless the target is fully resistant to the element (affinity 0).
+static func final_damage(amount: float, target, element) -> int:
+	if affinity(target, element) <= 0.0:
+		return 0
+	return maxi(1, roundi(amount))

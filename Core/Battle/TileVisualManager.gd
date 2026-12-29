@@ -283,11 +283,10 @@ func play_effect_apply_animation(tile: BattleTileData, effect_id: EffectId.Id) -
 	tween.tween_property(scene, "modulate:a", 1, 0.2)
 	await tween.finished
 	scene.z_as_relative = false
-	# one z-slot below where an actor standing here would draw (Constants.
-	# UNOCCLUDED_ACTOR_Z_INDEX / BattleActor.update_z_index use +3 / -1 for
-	# actors themselves) — a tile effect should sit under, not on top of, a
-	# unit or object occupying the same tile. The exception is an object's top
-	# tile: the surface IS the object sprite, so the effect has to draw above it.
+	# one z-slot below where an actor standing here would draw — a tile effect
+	# sits under, not on top of, a unit or object occupying the same tile. On an
+	# object's top tile the surface IS the object sprite, so it draws just above
+	# it (DepthOrder.tile_effect_z).
 	scene.z_index = DepthOrder.tile_effect_z(_grid, tile.cell)
 	if not _effect_sprites.has(tile.cell):
 		_effect_sprites[tile.cell] = {}

@@ -25,6 +25,10 @@ var _result: ActionResult = null
 # like a slip on ice). Built up front in _execute_sequence, consumed in
 # resolve_ability so it lands exactly when damage does.
 var _tile_event: TileEvent = null
+# Line abilities (AbilityLine / RangeShape.STRAIGHT): the tiles the line covers,
+# in travel order, and its heading. Empty for every other ability.
+var _line_cells: Array[Vector3i] = []
+var _line_direction: Vector2i = Vector2i.ZERO
 
 # initializes the executor with references it needs every battle
 func setup(grid: BattleGrid, mover: UnitMover, director: CinematicDirector) -> void:
@@ -53,6 +57,17 @@ func execute_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, 
 	_camera = camera
 	_action_resolver = action_resolver
 	_effect_executor = effect_executor
+
+	# a line ability hits every tile of the chosen direction's line; the clicked
+	# cell only picks the direction. Aim (facing, camera) at the line's first tile.
+	_line_cells = []
+	_line_direction = Vector2i.ZERO
+	if AbilityLine.is_line_ability(ability):
+		_line_direction = AbilityLine.direction_to(caster.grid_position, target_cell)
+		_line_cells = AbilityLine.cells(_grid, caster.grid_position, _line_direction, ability)
+		if not _line_cells.is_empty():
+			_target_tile = _grid.get_tile(_line_cells[0])
+			_single_target = _target_tile	# a tile: skips the single-target pre-resolve
 
 	# populate multi-target for AoE abilities
 	# TODO: expand to all cells within ability AoE range when AoE is implemented
@@ -84,60 +99,82 @@ func _execute_sequence() -> void:
 
 	var caster_anim := _select_caster_animation()
 
-	# 1. calculate all timing values up front — see AbilityTiming for the pure
-	#    frame->seconds math (kept separate from this sequencing function so
-	#    it's actually unit-testable; see Tests/AbilityTimingTests.gd)
+	# the cast is paid for once, up front, whatever it targets: an actor, an
+	# empty tile, or a whole line (the tile path used to return before paying)
+	_caster.spend_mp(_ability.mp_cost)
+
+	# 1. timing values up front (pure math lives in AbilityTiming, unit-tested).
+	#    Two different frame settings, counted in two different animations:
+	#    - caster impact frame (JobData.caster_impact_frames / unit override):
+	#      a frame of the CASTER's animation where it triggers the effect (the
+	#      staff hitting the ground). Effect abilities only.
+	#    - ability impact_frame: the frame the ability STRIKES. With an effect,
+	#      a frame of the effect's own animation; without one (melee), a frame
+	#      of the caster's attack animation.
 	var caster_anim_fps = _get_caster_anim_fps(caster_anim)
 	var ability_anim_fps = _get_ability_anim_fps()
 	var caster_impact_delay = AbilityTiming.frame_to_seconds(_caster.data.get_caster_impact_frame(caster_anim), caster_anim_fps)
 	var charge_delay = AbilityTiming.frame_to_seconds(_ability.charge_frame, ability_anim_fps)
-	# impact_delay measured from effect anim start — subtract charge_delay
-	var impact_delay = AbilityTiming.effect_impact_delay(_ability.impact_frame, ability_anim_fps, charge_delay)
+	var has_effect: bool = _ability_moves_camera()
 
-	DebugLog.ability("fps: caster=%.1f ability=%.1f | delays: caster_impact=%.3f charge=%.3f impact=%.3f" % [caster_anim_fps, ability_anim_fps, caster_impact_delay, charge_delay, impact_delay])
+	DebugLog.ability("fps: caster=%.1f ability=%.1f | caster_impact=%.3f charge=%.3f effect=%s" % [caster_anim_fps, ability_anim_fps, caster_impact_delay, charge_delay, has_effect])
 
-	# 2. caster animation starts — await until caster impact frame
-	_caster.play_attack_animation(caster_impact_delay, caster_anim)
+	# 2. caster animation starts
+	_caster.play_attack_animation(caster_anim)
 	# Direct attacks spawn no travelling visual, so nothing else pans the camera
 	# to the victim before the blow lands. Pan now, fire-and-forget, so it drifts
 	# onto the target DURING the wind-up and is in focus by impact — no added delay.
 	# Visual abilities (arrows/spells) move the camera themselves; leave those be
 	# so we don't fight the projectile's follow().
-	if not _ability_moves_camera() and _single_target != null:
+	if not has_effect and _single_target != null:
 		_camera.pan_to(_get_target_world_pos())
-	await get_tree().create_timer(caster_impact_delay / Engine.time_scale).timeout
 
-	# 3. spawn visual at caster impact frame
-	var effect = _launch_effect()
-	var visual_state := {"done": false}
-	if effect != null:
-		effect.visual_complete.connect(func(): visual_state["done"] = true)
-		DebugLog.ability("effect spawned: %s" % effect)
-	else:
-		DebugLog.ability("no effect to spawn for this ability")
-
-	# 4. charge delay — visual exists but travel hasn't started yet
-	if charge_delay > 0:
-		await get_tree().create_timer(charge_delay / Engine.time_scale).timeout
-
-	# 5. travel starts — fire and forget, runs independently of damage timing
-	if effect != null:
-		effect.travel(_get_target_world_pos(), _ability, _camera)
-
-	# 6 & 7. for arrival-based abilities, wait for visual first then resolve
-	if _ability.impact_on_arrival:
-		if effect != null and not visual_state["done"]:
-			await effect.visual_complete
+	if not _line_cells.is_empty():
+		await _execute_line(caster_impact_delay)
+	elif not has_effect:
+		# melee: the hit lands on impact_frame of the caster's own animation
+		# (falls back to the caster impact frame when the ability sets none)
+		var hit_delay: float = AbilityTiming.melee_hit_delay(_ability.impact_frame, caster_anim_fps, caster_impact_delay)
+		await _wait(hit_delay)
 		await resolve_ability(_action_resolver)
 	else:
-		# frame-based impact — resolve at impact_delay then wait for visual cleanup
-		if impact_delay > 0:
-			await get_tree().create_timer(impact_delay / Engine.time_scale).timeout
-		await resolve_ability(_action_resolver)
-		if effect != null and not visual_state["done"]:
-			await effect.visual_complete
+		# 3. the effect spawns at the caster impact frame
+		await _wait(caster_impact_delay)
+		var effect = _launch_effect()
+		var visual_state := {"done": false}
+		if effect != null:
+			effect.visual_complete.connect(func(): visual_state["done"] = true)
 
-	# 8. clean up
+		# 4. charge: a projectile's animation is already playing from spawn, so
+		#    its charge frames animate at the caster before it flies
+		await _wait(charge_delay)
+
+		# 5. travel: fire and forget, runs independently of damage timing
+		if effect != null:
+			effect.travel(_get_target_world_pos(), _ability, _camera)
+
+		if _ability.impact_on_arrival or effect == null:
+			# 6. arrival-based: damage when the visual reaches the target
+			if effect != null and not visual_state["done"]:
+				await effect.visual_complete
+			await resolve_ability(_action_resolver)
+		else:
+			# 7. frame-based: impact_frame counts from the effect animation's own
+			#    frame 0. Projectiles started at spawn (charge already elapsed);
+			#    instant effects start once the camera reaches the target.
+			var elapsed: float = charge_delay
+			if not effect.has_started_animation():
+				await effect.animation_started
+				elapsed = 0.0
+			await _wait(AbilityTiming.effect_impact_delay(_ability.impact_frame, ability_anim_fps, elapsed))
+			await resolve_ability(_action_resolver)
+			if not visual_state["done"]:
+				await effect.visual_complete
+
+	# 8. clean up: let the swing / cast play out before idling. A hit's damage
+	#    beat usually covers it, but a miss resolves instantly and used to cut
+	#    the caster off at the impact frame (or at frame 0 with no impact frame)
+	await _caster.wait_for_sprite_animation()
 	_caster.play_idle()
 	await _director.wait_until_idle()
 	await _director.end_sequence()
@@ -204,26 +241,10 @@ func _get_target_world_pos() -> Vector2:
 		return pos
 	return Vector2.ZERO
 
-func _execute_effect() -> void:
-	DebugLog.ability("executing effect")
-	if _ability.animation_id == "":
-		return
-	if not AbilitySceneRegistry.SCENES.has(_ability.animation_id):
-		return
-	
-	var effect = AbilitySceneRegistry.SCENES[_ability.animation_id].instantiate() as AbilityVisual
-	if effect == null:
-		push_error("UnitAbilityExecutor: effect scene root is not an AbilityVisual — check scene: " + _ability.animation_id)
-		return
-	get_parent().add_child(effect)
-	effect.z_index = Constants.UNOCCLUDED_ACTOR_Z_INDEX
-	effect.global_position = _caster.global_position
-	effect.scale.x = abs(effect.scale.x) * _caster.unit_visual_root.scale.x
-
-	if _ability.charge_delay != 0:
-		await get_tree().create_timer(_ability.charge_delay * 0.001).timeout
-
-	await effect.travel(_get_target_world_pos(), _ability, _camera)
+# waits seconds of battle time (no-op for zero/negative: "already happened")
+func _wait(seconds: float) -> void:
+	if seconds > 0.0:
+		await get_tree().create_timer(seconds / Engine.time_scale).timeout
 
 # resolves the ability against its target(s).
 # Damage flows exclusively through target.apply_damage — that single call
@@ -245,35 +266,86 @@ func resolve_ability(action_resolver: ActionResolver) -> void:
 	# and the finisher decision matches the damage actually dealt); fall back to a
 	# fresh resolve only if we somehow arrived without one
 	var result = _result if _result != null else action_resolver.resolve(_caster, _single_target, _ability)
-	var tile = _grid.get_tile(_single_target.grid_position)
-	
-	_caster.spend_mp(_ability.mp_cost)
+	await _hit_actor(_single_target, result, _tile_event, _target_tile)
+
+# applies one resolved result to one actor: damage or heal, the impact's terrain
+# reaction (a slip on ice), the damage beat, then the ability's added effects
+# (on a unit, also on its tile). A miss plays the dodge. Shared by single-target
+# abilities and every actor a line passes over.
+func _hit_actor(target: BattleActor, result: ActionResult, event: TileEvent, event_tile: BattleTileData) -> void:
+	var tile = _grid.get_tile(target.grid_position)
 	if not result.is_miss:
 		if _ability.ability_type == AbilityData.AbilityType.HEALING:
-			await _single_target.apply_heal(result.damage)
+			await target.apply_heal(result.damage)
 		else:
-			await _single_target.apply_damage(result.damage)
+			await target.apply_damage(result.damage)
 			# passive terrain reactions (e.g. a slip on ice) fire at the instant
 			# of impact, before rider effects — not on a trailing timer
-			await _apply_event_effects(_single_target, _tile_event, _target_tile)
+			await _apply_event_effects(target, event, event_tile)
 		await get_tree().create_timer(1).timeout
 
 		# apply the ability's rider effects to the target and its tile
 		if not _ability.effects.is_empty():
 			for effect in _ability.effects.keys():
 				var context = EffectContext.create(_grid, _unit_mover, _effect_executor)
-				if is_instance_valid(_single_target):
-					if _single_target is Unit:
-						await _effect_executor.apply_effect_to_unit_and_tile(_single_target, effect, context)
+				if is_instance_valid(target):
+					if target is Unit:
+						await _effect_executor.apply_effect_to_unit_and_tile(target, effect, context)
 					else:
-						await _effect_executor.apply_effect(_single_target, effect)
+						await _effect_executor.apply_effect(target, effect)
 				else:
 					await _effect_executor.apply_effect(tile, effect)
 	else:
-		if _single_target is Unit:
-			_single_target.set_facing_toward(_single_target.grid_position, _caster.grid_position)
-			_single_target.play_missed()
-	# TODO: handle multi_target resolution
+		if target is Unit:
+			target.set_facing_toward(target.grid_position, _caster.grid_position)
+			# awaited so the dodge finishes before the camera pans away
+			await target.play_missed()
+
+# =============================================================================
+# LINE ABILITIES
+# One effect instance per tile, each playing centered on its tile, in sequence
+# down the line (any effect scene: AbilityVisual.play_on_tile). Each tile's hit
+# lands on that instance's impact_frame (at animation_fps), and the next tile's
+# instance starts at that same moment, so the effect rolls down the line like a
+# wave. No impact_frame: TILE_STEP_SECONDS per tile. Everything on a tile is
+# hit (rolled individually, each actor at most once, even if a knockback slides
+# it further down the line), then the ability's effects land on the tile.
+# charge_frame and impact_on_arrival don't apply to lines.
+# =============================================================================
+func _execute_line(caster_impact_delay: float) -> void:
+	await _wait(caster_impact_delay)
+	var strike := AbilityTiming.frame_to_seconds(_ability.impact_frame, _get_ability_anim_fps())
+	if strike <= 0.0:
+		strike = AbilityVisual.TILE_STEP_SECONDS
+
+	var hit := {}	# BattleActor -> true
+	var parent = get_parent()
+	var last_effect: AbilityVisual = null
+	for cell in _line_cells:
+		var world_pos: Vector2 = parent.grid_to_world(cell)
+		_camera.pan_to(world_pos, strike)	# drift along with the wave
+		var effect := _launch_effect()
+		if effect != null:
+			effect.play_on_tile(world_pos, _ability)
+			last_effect = effect
+		await _wait(strike)
+
+		var tile := _grid.get_tile(cell)
+		for actor in _grid.get_actors_stacked_at(cell):
+			if hit.has(actor) or not is_instance_valid(actor) or not actor.is_alive():
+				continue
+			hit[actor] = true
+			var result := _action_resolver.resolve(_caster, actor, _ability)
+			var event := TileEvent.create(TileEvent.Type.NONE if result.is_miss else TileEvent.Type.ABILITY_HIT, _caster, _ability.ability_force)
+			event.direction = Vector3i(_line_direction.x, _line_direction.y, 0)
+			await _hit_actor(actor, result, event, tile)
+		for effect_id in _ability.effects.keys():
+			if tile != null:
+				await _effect_executor.apply_effect(tile, effect_id)
+
+	# let the last tile's animation play out before the sequence wraps up
+	while last_effect != null and is_instance_valid(last_effect) and not last_effect.is_complete():
+		await get_tree().process_frame
 
 func _launch_effect() -> AbilityVisual:
 	if _ability.animation_id == "" or not AbilitySceneRegistry.SCENES.has(_ability.animation_id):
@@ -285,7 +357,7 @@ func _launch_effect() -> AbilityVisual:
 		return null
 	effect.visible = false
 	get_parent().add_child(effect)
-	effect.spawn(_caster.global_position, _caster)
+	effect.spawn(_caster.global_position, _caster, _ability)
 	effect.visible = true
 	return effect
 
@@ -311,3 +383,5 @@ func _clear_context() -> void:
 	_ability = null
 	_result = null
 	_tile_event = null
+	_line_cells = []
+	_line_direction = Vector2i.ZERO

@@ -1,19 +1,20 @@
 class_name InductionHandler
 extends EffectHandler
 
-# Stub handler for INDUCTION — registered so the effect system has full coverage,
-# with no behavior yet. Implement the hooks below as the effect is designed.
+# INDUCTION: Current induced in metal by a nearby magnetised or electrified source.
+# Natural fit: a weaker ELECTRIFIED that never spreads on its own.
+#
+# Behavior comes from the config below through the generic EffectHandler
+# pipeline. Override a hook (_resolve_unit, _resolve_tile, on_unit_turn_end,
+# on_actor_entered_tile...) only for what the config can't express, and call
+# super. EffectConfig marks which fields are live today and which are reserved.
 
 const EFFECT = EffectId.Id.INDUCTION
 
-func _resolve_unit(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func _resolve_object(object: BattleObject, instance: EffectInstance, context: EffectContext) -> void:
-	pass
-
-func on_unit_turn_end(unit: Unit, instance: EffectInstance, context: EffectContext) -> void:
-	pass
+func get_effect_config() -> EffectConfig:
+	var config := EffectConfig.new()
+	config.spreads_on_entry = false
+	config.spreads_to_occupants = true
+	config.deals_damage = true
+	config.damage_multiplier = 0.25
+	return config

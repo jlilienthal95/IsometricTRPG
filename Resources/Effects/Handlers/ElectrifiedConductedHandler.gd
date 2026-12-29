@@ -3,9 +3,9 @@ extends EffectHandler
 
 const EFFECT = EffectId.Id.ELECTRIFIED_CONDUCTED
 
-func get_propagation_config() -> PropagationConfig:
-	var config = PropagationConfig.new()
-	config.style = EffectHandler.PropagationStyle.INSTANT
+func get_effect_config() -> EffectConfig:
+	var config = EffectConfig.new()
+	config.propagation_style = EffectHandler.PropagationStyle.INSTANT
 	config.propagates_vertically = true
 	config.decrement_before_propagation = true
 	config.spreads_to_occupants = true

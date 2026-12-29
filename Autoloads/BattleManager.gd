@@ -236,6 +236,9 @@ func _enter_resolving(completion_signal: Signal, next_state: BattleState) -> voi
 	await get_tree().create_timer(1.0).timeout
 	change_state(next_state)
 
+# runs each of the unit's effects for its turn end, then counts them down: an
+# effect lasting N rounds acts at N of the unit's own turn ends, then expires.
+# (Tiles and objects count down on the terrain turn, in EffectExecutor.process_tick.)
 func _process_unit_turn_end_effects(unit: Unit) -> void:
 	var context = EffectContext.new()
 	context.grid = _grid
@@ -244,6 +247,19 @@ func _process_unit_turn_end_effects(unit: Unit) -> void:
 		var handler = EffectRegistry.get_handler(instance.effect_id)
 		if handler != null:
 			await handler.on_unit_turn_end(unit, instance, context)
+		await _count_down_unit_effect(unit, instance, handler)
+
+func _count_down_unit_effect(unit: Unit, instance: EffectInstance, handler: EffectHandler) -> void:
+	# the turn-end hook may already have removed it (thawed, neutralized...)
+	if unit.data.get_effect(instance.effect_id) != instance:
+		return
+	if handler != null and handler.get_effect_config().manages_own_duration:
+		return
+	if instance.rounds_remaining < 0:
+		return	# permanent until removed
+	instance.rounds_remaining -= 1
+	if instance.rounds_remaining <= 0:
+		await _effect_executor.remove_effect(unit, instance.effect_id, EffectExecutor.RemovalReason.EXPIRED)
 
 func _check_for_battle_end() -> void:
 	#check loss conditions

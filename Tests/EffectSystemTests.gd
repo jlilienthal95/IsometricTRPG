@@ -11,6 +11,8 @@ func run() -> void:
 	await _test_tick_lifecycle()
 	await _test_burning_spread_step_by_step()
 	await _test_object_effects()
+	await _test_config_driven_statuses()
+	await _test_unit_effect_countdown()
 
 func _test_registry_coverage() -> void:
 	# every declared effect id must have a handler whose get_effect_id matches
@@ -154,7 +156,7 @@ func _test_object_effects() -> void:
 	var inst = object.get_effect(EffectId.Id.BURNING)
 	await executor.process_tick(object, inst, context, false)
 	# exact expected range, not just "some damage happened": burning's
-	# damage_multiplier is 0.5 (BurningHandler.get_propagation_config), so
+	# damage_multiplier is 0.5 (BurningHandler.get_effect_config), so
 	# base_amount = int(Constants.BASE_DAMAGE_UNIT * 0.5) = 5, and
 	# EffectDamageResolver applies +/-20% variance (int(5*0.2)=1) with no
 	# weakness bonus (this test object has none configured) — so the actual
@@ -167,3 +169,80 @@ func _test_object_effects() -> void:
 	check(actual_damage >= expected_min and actual_damage <= expected_max,
 		"object: burning tick damage within exact expected variance range",
 		"expected [%d, %d], got %d (hp %d -> %d)" % [expected_min, expected_max, actual_damage, hp_before, object.data.current_hp])
+
+# statuses implemented purely through EffectConfig: POISON damages and REGEN heals
+# through the generic pipeline, with no code in their handlers
+func _test_config_driven_statuses() -> void:
+	var grid = TestSuite.make_flat_grid(3, 3)
+	add_child(grid)
+	var executor = _make_executor(grid)
+	var mover = _make_mover(grid)
+	var context = EffectContext.create(grid, mover, executor)
+
+	var object = TestSuite.new_object()
+	add_child(object)
+	object.setup(TestSuite.make_object_data(false, 100), Vector3i(1, 1, 0), grid)
+	grid.place_object(object, Vector3i(1, 1, 0))
+
+	await executor.apply_effect(object, EffectId.Id.POISON)
+	var hp_before: int = object.data.current_hp
+	await executor.process_tick(object, object.get_effect(EffectId.Id.POISON), context, false)
+	check(object.data.current_hp < hp_before, "config: POISON deals damage with no handler code",
+		"hp %d -> %d" % [hp_before, object.data.current_hp])
+
+	await executor.apply_effect(object, EffectId.Id.REGEN)
+	hp_before = object.data.current_hp
+	await executor.process_tick(object, object.get_effect(EffectId.Id.REGEN), context, false)
+	check_eq(object.data.current_hp, mini(hp_before + int(Constants.BASE_DAMAGE_UNIT * 0.25), object.data.max_hp),
+		"config: REGEN heals heal_multiplier * BASE_DAMAGE_UNIT")
+
+	var status = EffectRegistry.get_handler(EffectId.Id.ATTACK_UP).get_effect_config()
+	check(status.is_beneficial and not status.spreads_on_entry and not status.spreads_to_occupants,
+		"config: for_unit_status() buffs never touch tiles")
+	check(not EffectRegistry.get_handler(EffectId.Id.FROZEN).get_effect_config().spreads_on_entry,
+		"config: FROZEN doesn't freeze passers-by (spreads_on_entry off)")
+	# FROZEN freezes an object but doesn't damage it
+	await executor.apply_effect(object, EffectId.Id.FROZEN)
+	hp_before = object.data.current_hp
+	await executor.process_tick(object, object.get_effect(EffectId.Id.FROZEN), context, false)
+	check(object.has_effect(EffectId.Id.FROZEN), "frozen: object keeps the effect")
+	check_eq(object.data.current_hp, hp_before, "frozen: object takes no damage (damages_objects off)")
+	object.queue_free()
+	grid.queue_free()
+
+# unit effects count down at the end of the unit's own turn (BattleManager);
+# FROZEN runs its own thaw clock and must not be double-counted
+func _test_unit_effect_countdown() -> void:
+	var grid = TestSuite.make_flat_grid(3, 3)
+	add_child(grid)
+	var executor = _make_executor(grid)
+	var unit = TestSuite.try_make_unit(self, TestSuite.make_unit_data(), grid, Vector3i(1, 1, 0))
+	var bm = BattleManager
+	var saved_grid = bm._grid
+	var saved_exec = bm._effect_executor
+	bm._grid = grid
+	bm._effect_executor = executor
+
+	await executor.apply_effect(unit, EffectId.Id.ATTACK_UP, 2)
+	await bm._process_unit_turn_end_effects(unit)
+	check_eq(unit.data.get_effect(EffectId.Id.ATTACK_UP).rounds_remaining, 1, "countdown: 2-round effect has 1 left after one turn end")
+	await bm._process_unit_turn_end_effects(unit)
+	check(not unit.has_effect(EffectId.Id.ATTACK_UP), "countdown: expires after its last turn end")
+
+	await executor.apply_effect(unit, EffectId.Id.REGEN, -1)
+	unit.data.get_effect(EffectId.Id.REGEN).rounds_remaining = -1
+	await bm._process_unit_turn_end_effects(unit)
+	check(unit.has_effect(EffectId.Id.REGEN), "countdown: permanent (-1) effects never expire")
+	await executor.remove_effect(unit, EffectId.Id.REGEN)
+
+	# off the ice, FROZEN thaws over THAW_TURNS of its own clock, not twice as fast
+	await executor.apply_effect(unit, EffectId.Id.FROZEN)
+	await bm._process_unit_turn_end_effects(unit)
+	check(unit.has_effect(EffectId.Id.FROZEN), "countdown: frozen survives 1 turn end off ice (manages its own duration)")
+	await bm._process_unit_turn_end_effects(unit)
+	check(not unit.has_effect(EffectId.Id.FROZEN), "countdown: frozen thaws after THAW_TURNS")
+
+	bm._grid = saved_grid
+	bm._effect_executor = saved_exec
+	unit.queue_free()
+	grid.queue_free()

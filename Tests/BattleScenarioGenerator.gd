@@ -103,8 +103,8 @@ static func _generate_unit_data(rng: RandomNumberGenerator, unit_name: String, i
 
 	return data
 
-static func _generate_object(rng: RandomNumberGenerator, index: int) -> ObjectData:
-	var data := ObjectData.new()
+static func _generate_object(rng: RandomNumberGenerator, index: int) -> BattleObjectData:
+	var data := BattleObjectData.new()
 	data.object_name = "TestObject_%d" % index
 	data.is_walkable = rng.randf() < 0.5
 	data.is_movable = rng.randf() < 0.7

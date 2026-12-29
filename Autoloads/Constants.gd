@@ -13,21 +13,31 @@ const BASE_DAMAGE_UNIT: float = 10.0
 const UNIT_ALPHA_FADE: float = 0.6
 
 #Unit Stat Constants
-const UNIT_BASE_HP: int = 50
+# default unit base HP. Target curve (job modifiers 0.9-1.2 spread it):
+#   lv1 25-50 · lv10 35-60 · lv20 45-70 · lv30 55-80  (~+1 HP per level)
+# so authored unit bases should sit roughly in 28-40.
+const UNIT_BASE_HP: int = 40
 const UNIT_BASE_MP: int = 15
-const UNIT_BASE_ATTACK: int = 10
-const UNIT_BASE_DEFENSE: int = 10
+const UNIT_BASE_ATTACK: int = 20
+const UNIT_BASE_DEFENSE: int = 16
 const UNIT_BASE_MOVE_RANGE: int = 3
 const UNIT_BASE_JUMP_HEIGHT: int = 2
 
-# Flat per-level growth added on top of (base_stat * job_modifier) in
-# UnitData.resolve_stats — one tunable knob per scaling stat. Tune freely for
-# balance; defaults keep attack at its previous 1.3/level and grow the others
-# proportionally. move_range / jump_height / speed are categorical, not scaled.
-const UNIT_HP_PER_LEVEL: float = 6.5
+# Default per-level growth: a FLAT amount added on top of (base * job_modifier)
+# in UnitData.resolve_stats. Jobs override these (JobData.*_growth), the way
+# FFT jobs / Fire Emblem classes set growth, so a Knight can toughen faster
+# than an Archer.
+#
+# Balanced so HP, attack and defense all reach 1.75x their level-1 value by
+# level 30 (40->70, 20->35, 16->28). With ActionResolver's ratio mitigation,
+# equal units then take ~3.6 hits to kill each other at EVERY level instead of
+# fights getting shorter as levels rise. Defense grows a bit slower than attack
+# (common guidance) so armor never outpaces damage.
+# move_range / jump_height / speed are categorical, not scaled.
+const UNIT_HP_PER_LEVEL: float = 1.0
 const UNIT_MP_PER_LEVEL: float = 2.0
-const UNIT_ATTACK_PER_LEVEL: float = 1.3
-const UNIT_DEFENSE_PER_LEVEL: float = 1.3
+const UNIT_ATTACK_PER_LEVEL: float = 0.5
+const UNIT_DEFENSE_PER_LEVEL: float = 0.4
 
 const BASE_EXP_PER_LEVEL: int = 100
 const BASE_XP_REQ_MOD: float = 1.5
@@ -36,27 +46,23 @@ const BASE_XP_REQ_MOD: float = 1.5
 const BASE_CRIT_CHANCE: float = 0.05
 const CRIT_MULTIPLIER: float = 2.0
 const POWER_VARIANCE: float = 0.2
+# how hard defense pushes back in ActionResolver.mitigation:
+# damage *= attack / (attack + defense * DEFENSE_WEIGHT). 1.0 = equal attack and
+# defense halve a hit; raise it to make defense stronger, lower it to weaken it.
+const DEFENSE_WEIGHT: float = 1.0
 
 # --- Z-index / occlusion layering ---
-# Every elevation level reserves this many z-index slots (terrain, then actors
-# on top of it, then anything that must occlude them) — see BattleActor.update_z_index
-# and battle_scene._build_grid, which must agree on this stride.
-const Z_INDEX_LAYER_STRIDE: int = 4
-# z-index used for an actor with no occluders above it: the top of the highest
-# possible elevation layer, plus a small buffer so it draws above that layer's terrain.
-const UNOCCLUDED_ACTOR_Z_INDEX: int = MAX_ELEVATION * Z_INDEX_LAYER_STRIDE + 3
-# a tile effect sprite with no occluders: one slot under unoccluded actors, so
-# it sits beneath whoever stands on the tile
-const UNOCCLUDED_TILE_EFFECT_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX - 1
-
-# Object-top band. A walkable object's top tile has no terrain layer of its own;
-# it is drawn by the object sprite at UNOCCLUDED_ACTOR_Z_INDEX. Everything on that
-# tile has to stack above the object in this fixed order. These are the only
-# definitions; don't add raw "+n" offsets elsewhere.
-const OBJECT_TOP_EFFECT_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 1		# tile effect sprite (fire on a barrel top)
-const OBJECT_TOP_OVERLAY_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 1	# + overlay tier 1..3 (range, path, arrow) -> +2..+4
-const OBJECT_TOP_CURSOR_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 5		# above every overlay
-const OBJECT_TOP_RIDER_Z_INDEX: int = UNOCCLUDED_ACTOR_Z_INDEX + 6		# a unit standing on the object, above all of it
+# Every elevation level owns a band of this many z-index slots: its terrain and
+# tile highlights at the bottom, and, at the top, everything that stands BEHIND
+# a tile of this elevation (occluded actors, their tile effects, an occluded
+# object's top stack). The slot layout lives in DepthOrder, which is the only
+# place z-indices are computed.
+const Z_INDEX_LAYER_STRIDE: int = 16
+# the band above the highest possible terrain: where anything with nothing in
+# front of it draws (DepthOrder treats "unoccluded" as occluded by elevation MAX+1)
+const UNOCCLUDED_BAND_Z: int = (MAX_ELEVATION + 1) * Z_INDEX_LAYER_STRIDE
+# an actor with no occluders (ability visuals also fly at this z)
+const UNOCCLUDED_ACTOR_Z_INDEX: int = UNOCCLUDED_BAND_Z - 8
 
 #const ARROW_TRAVEL_DISTANCE: int = 50
 

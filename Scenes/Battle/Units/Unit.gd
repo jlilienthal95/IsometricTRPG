@@ -22,7 +22,6 @@ extends BattleActor
 
 signal move_consumed
 signal ability_consumed
-signal ability_impact
 
 const WATER_SHADER = preload("res://Assets/Shaders/Unit_Water.gdshader")
 
@@ -130,36 +129,44 @@ func play_jump() -> void:
 
 func play_attack() -> void:
 	unit_sprite.play("attack")
-	await unit_animation_player.animation_finished
 
 # stronger attack variant, played instead of "attack" when the blow is lethal
 # (chosen by UnitAbilityExecutor, which only picks it when it exists)
 func play_attack_finisher() -> void:
 	unit_sprite.play("attack_finisher")
-	await unit_animation_player.animation_finished
 
 func play_cast_spell() -> void:
 	unit_sprite.play("cast_spell")
 
 # true if the unit's sprite actually has the named animation — lets callers
 # fall back gracefully instead of playing a missing clip
+# waits until the sprite's current one-shot animation (attack, cast...) has
+# played out. Returns at once for looping animations or when nothing plays, and
+# stops waiting if something else replaces the animation (death, hit...), so it
+# can never hang the way awaiting animation_finished alone could.
+func wait_for_sprite_animation() -> void:
+	var anim := unit_sprite.animation
+	var frames := unit_sprite.sprite_frames
+	if frames == null or not frames.has_animation(anim) or frames.get_animation_loop(anim):
+		return
+	while is_instance_valid(self) and unit_sprite.is_playing() and unit_sprite.animation == anim:
+		await get_tree().process_frame
+
 func has_sprite_animation(anim_name: String) -> bool:
 	return unit_sprite.sprite_frames != null and unit_sprite.sprite_frames.has_animation(anim_name)
 
 func play_slip() -> void:
 	await play_death()
 
-# plays the appropriate cast/attack animation, waits the ability's authored
-# impact delay, then fires ability_impact so the resolver applies the effect
-# in sync with the animation rather than on a hardcoded timer
-func play_attack_animation(cast_impact_delay: float, unit_anim: AbilityData.UnitAnimation) -> void:
+# starts the cast/attack animation the ability calls for. Timing (when the
+# effect spawns, when the hit lands) is owned by UnitAbilityExecutor; use
+# wait_for_sprite_animation() to wait for the swing to finish.
+func play_attack_animation(unit_anim: AbilityData.UnitAnimation) -> void:
 	match unit_anim:
 		AbilityData.UnitAnimation.CAST_SPELL: play_cast_spell()
 		AbilityData.UnitAnimation.ATTACK: play_attack()
 		AbilityData.UnitAnimation.ATTACK_FINISHER: play_attack_finisher()
 		_: play_attack()  # default fallback
-	await get_tree().create_timer(cast_impact_delay / 1000).timeout
-	notify_ability_impact()
 
 # plays the hit reaction and returns to idle. play_idle()'s own is_dead guard
 # handles the case where something killed the unit while this was in flight.
@@ -217,10 +224,6 @@ func play_effect_apply_animation(effect_id: EffectId.Id) -> void:
 
 func _get_damage_anim_player() -> AnimationPlayer:
 	return unit_animation_player
-
-# fires the ability_impact signal — called by AnimationPlayer at the impact frame
-func notify_ability_impact() -> void:
-	emit_signal("ability_impact")
 
 
 # =============================================================================

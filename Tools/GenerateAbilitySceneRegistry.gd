@@ -45,9 +45,9 @@ func _build_block(paths: Array[String]) -> String:
 	var lines: Array[String] = [START_MARKER]
 	lines.append("const SCENES: Dictionary = {")
 	for p in paths:
-		# key is the filename without extension — matches animation_id on AbilityData
-		var key = p.get_file().get_basename()
-		key = key[0].to_lower() + key.substr(1)
+		# key is the filename without extension, fully lowercased: matches
+		# animation_id on AbilityData (Call_Wind.tscn -> "call_wind")
+		var key = p.get_file().get_basename().to_lower()
 		lines.append("\t\"%s\": preload(\"%s\")," % [key, p])
 	lines.append("}")
 	lines.append(END_MARKER)

@@ -28,7 +28,7 @@ func build_from_tilemap(tilemap: TileMapLayer, elevation: int) -> void:
 		var tile = create_tile(c, tilemap, elevation)
 		if tile == null:
 			continue
-		print("tile: ", tile)
+		#print("tile: ", tile)
 		add_tile(Vector3i(c.x, c.y, elevation), tile)
 
 # The TileMapLayer backing a given elevation, or null (procedural/test grids
@@ -77,7 +77,10 @@ func build_occlusion_map() -> void:
 
 	for other in _grid.keys():
 		var other_z = other.z
-		if other_z <= 1:
+		# every tile can occlude cells below it, ground level included (a pit or
+		# water at a lower elevation sits behind the ground tile in front of it).
+		# Object-top tiles are virtual stand-on surfaces, not drawn terrain.
+		if _grid[other].is_object_top:
 			continue
 
 		for cell in _grid.keys():
@@ -222,6 +225,7 @@ func _add_object_top(object: BattleObject, base: Vector3i) -> void:
 	top_tile.is_walkable = true
 	top_tile.terrain_type = base_tile.terrain_type if base_tile != null else BattleTileData.TerrainType.GRASS
 	top_tile.is_object_top = true	# overlays here must draw above the object
+	top_tile.object_base = base		# ...and stay in the object's occlusion band
 	add_tile(_object_top_cell(object, base), top_tile)
 
 # Removes the object's stand-on tile. Returns the unit standing on it (or null),
@@ -299,6 +303,22 @@ func get_actor_at(cell: Vector3i) -> BattleActor:
 	if tile.unit_ref != null:
 		return tile.unit_ref
 	return tile.object_ref
+
+# every actor on a cell, bottom to top: the unit or object on it, plus a unit
+# riding that object's top. Used by abilities that hit everything on a tile.
+func get_actors_stacked_at(cell: Vector3i) -> Array[BattleActor]:
+	var actors: Array[BattleActor] = []
+	var tile = get_tile(cell)
+	if tile == null:
+		return actors
+	if tile.unit_ref != null:
+		actors.append(tile.unit_ref)
+	if tile.object_ref != null:
+		actors.append(tile.object_ref)
+		var rider = get_unit_at(_object_top_cell(tile.object_ref, cell))
+		if rider != null:
+			actors.append(rider)
+	return actors
 
 # returns true if the cell is occupied in a BLOCKING sense: a unit, or a
 # non-walkable object. A walkable object (crate) does not count as occupied —

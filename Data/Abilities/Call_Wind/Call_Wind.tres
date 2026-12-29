@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="AbilityData" format=3 uid="uid://ccxh7g333jcpp"]
+
+[ext_resource type="Script" uid="uid://dwsnvmlbqqnbs" path="res://Resources/AbilityData.gd" id="1_4ymd4"]
+
+[resource]
+script = ExtResource("1_4ymd4")
+ability_name = "Call Wind"
+description = "Plead the gods to direct the winds in your favor."
+ability_type = 1
+effects = Dictionary[int, int]({
+7: 0
+})
+target_type = 5
+mp_cost = 8
+max_range = 99
+range_shape = 0
+ignores_elevation = true
+animation_id = "call_wind"
+animation_path = 3
+unit_animation = 2
+metadata/_custom_type_script = "uid://dwsnvmlbqqnbs"

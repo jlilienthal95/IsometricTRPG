@@ -106,16 +106,16 @@
    "refs": {
     "EffectExecutor.convert_terrain": "c5f7197d6776",
     "EffectExecutor.process_tick": "449caeb4f710",
-    "EffectExecutor.remove_effect": "f6ffa3b8e06f",
-    "EffectHandler._call_tile_conversion": "d870ede31936",
-    "EffectHandler._resolve_actor_damage": "eb5cca3c1327",
-    "EffectHandler._resolve_tile": "3206dcf98056",
-    "EffectHandler._resolve_tile_propagation": "9558b5ca7d09",
-    "EffectHandler.get_propagation_config": "b33b61a10440",
+    "EffectExecutor.remove_effect": "1ec645d33804",
+    "EffectHandler._call_tile_conversion": "8b1e82a710e1",
+    "EffectHandler._resolve_actor_damage": "81aab1431c7a",
+    "EffectHandler._resolve_tile": "ce8bad3e1bc7",
+    "EffectHandler._resolve_tile_propagation": "a3b7c4fab466",
+    "EffectHandler.get_effect_config": "4baec1fd1cf6",
     "EffectHandler.resolve": "cc67a650e20c",
     "TileVisualManager._refresh_terrain_visual": "b8675c8b5567"
    },
-   "text": "b003569a44d4"
+   "text": "b9d48ef2df83"
   },
   "end_turn": {
    "refs": {

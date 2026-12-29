@@ -39,6 +39,7 @@ const HANDLER_SCRIPTS: Array[GDScript] = [
 	preload("res://Resources/Effects/Handlers/MagicUpHandler.gd"),
 	preload("res://Resources/Effects/Handlers/MagnetisedHandler.gd"),
 	preload("res://Resources/Effects/Handlers/PetrifyHandler.gd"),
+	preload("res://Resources/Effects/Handlers/PlaguedHandler.gd"),
 	preload("res://Resources/Effects/Handlers/PoisonHandler.gd"),
 	preload("res://Resources/Effects/Handlers/ProtectHandler.gd"),
 	preload("res://Resources/Effects/Handlers/RedHotHandler.gd"),
@@ -90,4 +91,4 @@ func has_visuals(effect_id: EffectId.Id) -> bool:
 	var handler = get_handler(effect_id)
 	if handler == null:
 		push_warning("EffectRegistry: no handler registered for effect_id " + EffectId.Id.keys()[effect_id])
-	return handler.get_propagation_config().has_visual_effects
+	return handler.get_effect_config().has_visual_effects

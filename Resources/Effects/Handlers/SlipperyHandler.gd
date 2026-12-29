@@ -28,10 +28,10 @@ func _build_slide() -> ForcedMovement:
 	force.on_rise = _play_rise
 	return force
 
-func get_propagation_config() -> PropagationConfig:
-	var config = PropagationConfig.new()
+func get_effect_config() -> EffectConfig:
+	var config = EffectConfig.new()
 	config.has_visual_effects = false
-	config.style = EffectHandler.PropagationStyle.NONE
+	config.propagation_style = EffectHandler.PropagationStyle.NONE
 	return config
 
 # =============================================================================
@@ -49,7 +49,7 @@ func on_actor_entered_tile(actor: BattleActor, tile: BattleTileData, instance: E
 # Event-driven slip: something happened to the actor while it was STANDING on a
 # slippery tile (e.g. struck by a forceful attack), so we START a fresh slide
 # rather than redirecting a move that isn't happening. Distance is capped by the
-# ability's force.
+# ability's force (AbilityForce.slide_distance: 3 / 6 / uncapped).
 func on_tile_event(tile: BattleTileData, event: TileEvent, instance: EffectInstance, context: EffectContext) -> void:
 	match event.type:
 		TileEvent.Type.ABILITY_HIT:
@@ -61,8 +61,11 @@ func on_tile_event(tile: BattleTileData, event: TileEvent, instance: EffectInsta
 			var distance := AbilityForce.slide_distance(event.force)
 			if distance <= 0:
 				return
-			# knockback heads away from the caster, source -> target cell
-			var direction := Constants.direction_between(event.caster.grid_position, tile.cell)
+			# knockback heads the way the event says (a line ability's direction),
+			# else away from the caster, source -> target cell
+			var direction := event.direction
+			if direction == Vector3i.ZERO:
+				direction = Constants.direction_between(event.caster.grid_position, tile.cell)
 			if direction == Vector3i.ZERO:
 				return
 			await _slide.execute(target, direction, distance, context, false)

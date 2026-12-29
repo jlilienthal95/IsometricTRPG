@@ -20,11 +20,17 @@ static func frame_to_seconds(frame: int, fps: float) -> float:
 		return 0.0
 	return frame / fps
 
-# the effect's impact delay, measured from the moment the EFFECT animation
-# itself starts (not from ability-cast start) — so the caster's own charge-up
-# time is subtracted out. Mirrors the comment in UnitAbilityExecutor: "impact_delay
-# measured from effect anim start — subtract charge_delay".
+# seconds still to wait for impact_frame once charge_delay has already passed
+# since the effect animation's frame 0 (projectiles animate during their charge)
 static func effect_impact_delay(impact_frame: int, ability_fps: float, charge_delay: float) -> float:
 	if impact_frame <= 0:
 		return 0.0
 	return frame_to_seconds(impact_frame, ability_fps) - charge_delay
+
+# melee (no effect visual): seconds from the caster's attack animation start to
+# the hit. impact_frame is a frame of that same animation, at its fps. With no
+# impact_frame authored, the hit lands at the caster impact frame instead.
+static func melee_hit_delay(impact_frame: int, caster_fps: float, caster_impact_delay: float) -> float:
+	if impact_frame <= 0:
+		return caster_impact_delay
+	return frame_to_seconds(impact_frame, caster_fps)
