@@ -47,7 +47,7 @@ func get_effect_config() -> EffectConfig:
 	return config
 	
 func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	await context.executor.apply_effect(tile, EffectId.Id.SLIPPERY)
+	await context.executor.apply_effect(tile, EffectId.Id.SLIPPERY, -1, context)
 	await super._resolve_tile(tile, instance, context)
 
 # A frozen unit stays frozen solid while it stands on ice (the tile keeps it

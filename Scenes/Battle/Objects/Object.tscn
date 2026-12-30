@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://cnal6oij1hhdc"]
 
-[ext_resource type="Shader" uid="uid://kpydy86nqivi" path="res://Assets/hit_flash.gdshader" id="1_wpq1i"]
+[ext_resource type="Shader" uid="uid://kpydy86nqivi" path="res://Assets/Shaders/hit_flash.gdshader" id="1_wpq1i"]
 [ext_resource type="Script" uid="uid://mlvkh6vsrb34" path="res://Scenes/Battle/Objects/BattleObject.gd" id="2_wpq1i"]
 [ext_resource type="Material" uid="uid://bxmxufi56ixdy" path="res://Assets/Shaders/UnitShaderMaterial.tres" id="3_ejmcp"]
 [ext_resource type="Texture2D" uid="uid://b0ddmiqr24jm3" path="res://Assets/Sprites/Objects/Barrel.png" id="4_wpq1i"]

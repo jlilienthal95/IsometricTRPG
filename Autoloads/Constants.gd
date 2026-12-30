@@ -5,7 +5,9 @@ var testing_mode: bool = false
 const TILE_ORIGIN_OFFSET: int = 16
 const TILE_WORLD_SIZE: float = 32.0  # world-space distance of one flat tile step
 const MAX_ELEVATION: int = 14
-const UNIT_EFFECT_OFFSET: int = TILE_ORIGIN_OFFSET + 10
+# how far above a unit's feet its status visual is centred: about mid-body,
+# so the effect sits on the unit rather than floating over its head
+const UNIT_EFFECT_OFFSET: int = 11
 const FADE_TIMER: float = 0.2
 const ACTION_BUTTON_X = 24
 const ACTION_BUTTON_Y = 16
@@ -69,18 +71,6 @@ const UNOCCLUDED_ACTOR_Z_INDEX: int = UNOCCLUDED_BAND_Z - 8
 # one elevation step is equivalent to this many flat grid steps for distance estimation.
 # derived from elevation neighbor offset formula: one z level shifts x and y by 1 each.
 const ELEVATION_DISTANCE_MULTIPLIER: int = 2
-
-# reduces an arbitrary grid delta to a unit step on the XY plane (each axis
-# signed to -1/0/1, z discarded). Vector3i.ZERO in -> Vector3i.ZERO out. Used
-# for travel/knockback direction, where only the heading matters, not distance.
-static func direction_step(delta: Vector3i) -> Vector3i:
-	return Vector3i(signi(delta.x), signi(delta.y), 0)
-
-# heading from one cell toward another, reduced to a unit XY step (z discarded).
-# Same cell in -> Vector3i.ZERO out. Convenience over direction_step when you
-# have the endpoints rather than the delta (e.g. knockback from source to target).
-static func direction_between(from: Vector3i, to: Vector3i) -> Vector3i:
-	return direction_step(to - from)
 
 static func level_from_xp(current_exp: int) -> int:
 	return floori(pow((current_exp / BASE_EXP_PER_LEVEL), 1.0 / BASE_XP_REQ_MOD))

@@ -27,6 +27,9 @@ const WATER_SHADER = preload("res://Assets/Shaders/Unit_Water.gdshader")
 
 var _default_material: Material = null
 
+# how its status effects look (bursts of each effect's animation, colour pulses)
+var status_visuals: ActorStatusVisuals = null
+
 
 # =============================================================================
 # SETUP
@@ -35,6 +38,8 @@ var _default_material: Material = null
 func _ready() -> void:
 	unit_sprite.material = unit_sprite.material.duplicate()
 	_default_material = unit_sprite.material
+	status_visuals = ActorStatusVisuals.new(unit_visual_root, unit_sprite)
+	add_child(status_visuals)
 	if data != null and is_alive():
 		play_idle()
 
@@ -204,23 +209,13 @@ func _flash_red() -> void:
 	tween.tween_method(func(v): unit_sprite.material.set_shader_parameter("flash_amount", v), 1.0, 0.0, 0.15)
 	await tween.finished
 
-# spawns and plays a status-effect visual (e.g. "poisoned" sparkle) attached
-# to this unit, fading it in and layering it just behind the unit's sprite
+# status-effect visuals: the look lives in ActorStatusVisuals
 func play_effect_apply_animation(effect_id: EffectId.Id) -> void:
-	var scene_file: PackedScene = EffectSceneRegistry.get_scene(effect_id)
-	if not scene_file:
-		return
-	var scene: Node2D = scene_file.instantiate()
-	unit_visual_root.add_child(scene)
-	scene.modulate.a = 0
-	scene.play(str(EffectId.Id.keys()[effect_id]).to_lower() + "_unit")
-	scene.global_position = global_position
-	scene.global_position.y -= Constants.UNIT_EFFECT_OFFSET
-	var tween = create_tween()
-	tween.tween_property(scene, "modulate:a", 1, 0.2)
-	await tween.finished
-	scene.z_as_relative = true
-	scene.z_index = unit_visual_root.z_index - 1
+	if is_alive():
+		await status_visuals.show_effect(effect_id)
+
+func play_effect_remove_animation(effect_id: EffectId.Id) -> void:
+	await status_visuals.hide_effect(effect_id)
 
 func _get_damage_anim_player() -> AnimationPlayer:
 	return unit_animation_player
@@ -230,26 +225,15 @@ func _get_damage_anim_player() -> AnimationPlayer:
 # APPEARANCE
 # =============================================================================
 
-# sets facing direction based on movement from one cell to another
-# accounts for elevation differences in the isometric coordinate system
+# faces the unit toward another cell (a step it's taking, a caster it dodges).
+# The heading is read on the ground (Direction.between), so a change of
+# elevation never skews it; NW/SW are screen-left (sprite flipped), NE/SE
+# screen-right. Same ground: the facing is left as it is.
 func set_facing_toward(from_cell: Vector3i, to_cell: Vector3i) -> void:
-	var elevation_diff = to_cell.z - from_cell.z
-
-	# for same elevation, compare XY directly
-	if elevation_diff == 0:
-		var should_flip = from_cell.x > to_cell.x or from_cell.y < to_cell.y
-		unit_visual_root.scale.x = -1 if should_flip else 1
+	var heading := Direction.between(from_cell, to_cell)
+	if heading == Direction.NONE:
 		return
-
-	# for elevation changes, adjust target XY using the elevation neighbor formula
-	# to get the "flat equivalent" position we're actually moving toward
-	var n = abs(elevation_diff)
-	var dir = sign(elevation_diff)
-	var adjusted_x = to_cell.x + (n + 1) * dir
-	var adjusted_y = to_cell.y + n * dir
-
-	var should_flip = from_cell.x > adjusted_x or from_cell.y < adjusted_y
-	unit_visual_root.scale.x = -1 if should_flip else 1
+	set_facing(Direction.is_screen_left(heading))
 
 # flips the unit horizontally to face the direction of movement
 func set_facing(flip: bool) -> void:

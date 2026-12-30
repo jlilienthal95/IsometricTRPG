@@ -11,7 +11,7 @@ func _resolve_tile(tile: BattleTileData, instance: EffectInstance, context: Effe
 	# would silently skip all three.
 	var occupant = context.grid.get_actor_at(tile.cell)
 	if occupant != null:
-		await context.executor.apply_effect(occupant, EffectId.Id.BURNING)
+		await context.executor.apply_effect(occupant, EffectId.Id.BURNING, -1, context)
 	if instance.ticks_active >= EffectRules.DURATION_THRESHOLD_TICKS.get(EFFECT, 999):
 		context.executor.convert_terrain(tile, BattleTileData.TerrainType.LAVA)
 
@@ -30,4 +30,4 @@ func on_unit_turn_end(unit: Unit, instance: EffectInstance, context: EffectConte
 		return
 	var base_amount = int(Constants.BASE_DAMAGE_UNIT * TICK_DAMAGE_MULTIPLIER)
 	var damage = EffectDamageResolver.resolve(unit, EFFECT, base_amount)
-	await unit.apply_damage(damage)
+	await context.executor.apply_damage(unit, damage)	# staged by the director like every effect hit

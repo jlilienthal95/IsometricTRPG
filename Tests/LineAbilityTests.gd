@@ -24,11 +24,12 @@ func _line_ability(max_range: int = 99, min_range: int = 1) -> AbilityData:
 func _test_flat_line() -> void:
 	var grid = TestSuite.make_flat_grid(6, 3)
 	var origin := Vector3i(0, 1, 0)
-	var full := AbilityLine.cells(grid, origin, Vector2i(1, 0), _line_ability())
+	var full := AbilityLine.cells(grid, origin, Direction.SE, _line_ability())
 	check_eq(full, [Vector3i(1, 1, 0), Vector3i(2, 1, 0), Vector3i(3, 1, 0), Vector3i(4, 1, 0), Vector3i(5, 1, 0)], "flat: runs to the map edge")
-	check_eq(AbilityLine.cells(grid, origin, Vector2i(1, 0), _line_ability(3)).size(), 3, "flat: max_range caps the length")
-	check_eq(AbilityLine.cells(grid, origin, Vector2i(1, 0), _line_ability(3, 2)), [Vector3i(2, 1, 0), Vector3i(3, 1, 0)], "flat: min_range skips the first tiles")
-	check(AbilityLine.cells(grid, origin, Vector2i(-1, 0), _line_ability()).is_empty(), "flat: off the edge = empty line")
+	check_eq(AbilityLine.cells(grid, origin, Direction.SE, _line_ability(3)).size(), 3, "flat: max_range caps the length")
+	check_eq(AbilityLine.cells(grid, origin, Direction.SE, _line_ability(3, 2)), [Vector3i(2, 1, 0), Vector3i(3, 1, 0)], "flat: min_range skips the first tiles")
+	check(AbilityLine.cells(grid, origin, Direction.NW, _line_ability()).is_empty(), "flat: off the edge = empty line")
+	check(AbilityLine.cells(grid, origin, Direction.NONE, _line_ability()).is_empty(), "flat: no direction = empty line")
 	grid.free()
 
 # a raised tile two levels up sits at footprint (3,1): cell (3-2, 1-2, 2)
@@ -40,27 +41,27 @@ func _test_elevation() -> void:
 	grid.add_tile(Vector3i(1, -1, 2), raised)
 	var origin := Vector3i(0, 1, 0)
 
-	var blocked := AbilityLine.cells(grid, origin, Vector2i(1, 0), _line_ability())
+	var blocked := AbilityLine.cells(grid, origin, Direction.SE, _line_ability())
 	check_eq(blocked, [Vector3i(1, 1, 0), Vector3i(2, 1, 0)], "elevation: a 2-level wall stops a jump-1 line")
 
 	var climbing := _line_ability()
 	climbing.max_elevation_difference = 2
-	check_eq(AbilityLine.cells(grid, origin, Vector2i(1, 0), climbing),
+	check_eq(AbilityLine.cells(grid, origin, Direction.SE, climbing),
 		[Vector3i(1, 1, 0), Vector3i(2, 1, 0), Vector3i(1, -1, 2), Vector3i(4, 1, 0), Vector3i(5, 1, 0)],
 		"elevation: the line climbs onto the raised tile and drops back down")
 
 	var ignoring := _line_ability()
 	ignoring.ignores_elevation = true
-	check_eq(AbilityLine.cells(grid, origin, Vector2i(1, 0), ignoring).size(), 5, "elevation: ignores_elevation passes any height")
+	check_eq(AbilityLine.cells(grid, origin, Direction.SE, ignoring).size(), 5, "elevation: ignores_elevation passes any height")
 	check_eq(AbilityLine.footprint(Vector3i(1, -1, 2)), Vector2i(3, 1), "footprint: elevation-shifted cell maps back to its ground position")
 	grid.free()
 
 func _test_direction_and_targeting() -> void:
 	var grid = TestSuite.make_flat_grid(5, 5)
 	var origin := Vector3i(2, 2, 0)
-	check_eq(AbilityLine.direction_to(origin, Vector3i(4, 2, 0)), Vector2i(1, 0), "direction: +x")
-	check_eq(AbilityLine.direction_to(origin, Vector3i(2, 0, 0)), Vector2i(0, -1), "direction: -y")
-	check_eq(AbilityLine.direction_to(origin, Vector3i(1, -1, 2)), Vector2i(1, 0), "direction: read from footprints, not raw elevated coords")
+	check_eq(AbilityLine.direction_to(origin, Vector3i(4, 2, 0)), Direction.SE, "direction: +x is SE")
+	check_eq(AbilityLine.direction_to(origin, Vector3i(2, 0, 0)), Direction.NE, "direction: -y is NE")
+	check_eq(AbilityLine.direction_to(origin, Vector3i(1, -1, 2)), Direction.SE, "direction: read from footprints, not raw elevated coords")
 
 	var pathfinder = Pathfinder.new()
 	pathfinder.setup(grid)

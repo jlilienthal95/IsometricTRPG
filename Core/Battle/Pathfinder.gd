@@ -177,10 +177,8 @@ func _get_neighbors(cell: Vector3i) -> Array[Vector3i]:
 	var neighbors: Array[Vector3i] = []
 	
 	# cardinal neighbors at same elevation
-	neighbors.append(Vector3i(cell.x + 1, cell.y, cell.z))
-	neighbors.append(Vector3i(cell.x - 1, cell.y, cell.z))
-	neighbors.append(Vector3i(cell.x, cell.y + 1, cell.z))
-	neighbors.append(Vector3i(cell.x, cell.y - 1, cell.z))
+	for direction in Direction.ALL:
+		neighbors.append(Direction.step(cell, direction))
 	
 	# elevation neighbors
 	for n in range(1, 15):

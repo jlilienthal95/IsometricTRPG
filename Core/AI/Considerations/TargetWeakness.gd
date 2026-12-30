@@ -22,7 +22,8 @@ func score(candidate: ActionCandidate, context: AIContext) -> float:
 		if target.data.weaknesses.has(effect):
 			return 1.0
 
-	if target.data.elemental_weaknesses.has(ability.element):
+	# element only matters for an ability that strikes (AbilityData hides it otherwise)
+	if ability.strikes_actors and target.data.elemental_weaknesses.has(ability.element):
 		return 1.0
 
 	return 0.5

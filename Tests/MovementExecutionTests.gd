@@ -13,6 +13,7 @@ func _init() -> void:
 func run() -> void:
 	await _test_object_slide_execution()
 	await _test_damage_events()
+	await _test_newtons_cradle()
 
 func _world_pos(cell: Vector3i) -> Vector2:
 	return Vector2(cell.x * 32, cell.y * 32)
@@ -95,3 +96,69 @@ func _test_damage_events() -> void:
 	check_eq(barrel.data.current_hp, 20, "events: heal clamped at max_hp")
 
 	BattleEvents.hp_changed.disconnect(on_hp)
+
+# --- Newton's cradle: a slide that runs into a unit at rest hands its momentum
+# on (ForcedMovement). Real units on a flat row, a fixed-distance shove SE (+x).
+
+func _cradle(width: int, cells: Array, max_tiles: int, transfers := true) -> Dictionary:
+	var grid = TestSuite.make_flat_grid(width, 1)
+	add_child(grid)
+	var mover = UnitMover.new()
+	add_child(mover)
+	var camera = TestSuite.CameraDummy.new()
+	add_child(camera)
+	mover.setup(grid, null, _world_pos, camera)
+	var executor = EffectExecutor.new()
+	add_child(executor)
+	executor.setup(grid, mover, null, null)
+	var units: Array[Unit] = []
+	for i in cells.size():
+		var data := TestSuite.make_unit_data()
+		data.name = "U%d" % i
+		var unit := TestSuite.try_make_unit(self, data, grid, Vector3i(cells[i], 0, 0))
+		if unit == null:
+			return {}
+		unit.global_position = _world_pos(unit.grid_position)
+		units.append(unit)
+	var hp := units.map(func(u): return u.data.current_hp)
+	var force := ForcedMovement.new()
+	force.crash_damage = 5
+	force.transfers_momentum = transfers
+	var completions := [0]
+	mover.movement_complete.connect(func(_a): completions[0] += 1)
+	await force.execute(units[0], Direction.SE, max_tiles, EffectContext.create(grid, mover, executor), false)
+	var result := {
+		"at": units.map(func(u): return u.grid_position.x),
+		"hurt": range(units.size()).map(func(i): return hp[i] - units[i].data.current_hp),
+		"sessions": completions[0],
+	}
+	for u in units:
+		u.queue_free()
+	for n in [grid, mover, camera, executor]:
+		n.queue_free()
+	return result
+
+func _test_newtons_cradle() -> void:
+	var r := await _cradle(7, [0, 2], 4)
+	if r.is_empty():
+		skip("cradle", "unit scene unavailable")
+		return
+	check_eq(r["at"], [1, 5], "cradle: the slider stops before the unit it hits, which slides on with what's left (4 - 1 = 3 tiles)")
+	check_eq(r["hurt"], [0, 0], "cradle: passing momentum on hurts no one")
+	check_eq(r["sessions"], 1, "cradle: the whole exchange is one awaited movement")
+
+	r = await _cradle(7, [0, 2, 3], 5)
+	check_eq(r["at"], [1, 2, 6], "cradle: a unit wedged in the middle passes it straight through to the far one")
+	check_eq(r["hurt"], [0, 0, 5], "cradle: only the far one crashes (into the map edge)")
+
+	r = await _cradle(3, [0, 2], 4)
+	check_eq(r["at"], [1, 2], "cradle: a unit with nowhere to go stops the slider")
+	check_eq(r["hurt"], [5, 5], "cradle: and then it's a crash for both")
+
+	r = await _cradle(7, [0, 2], 4, false)
+	check_eq(r["at"], [1, 2], "cradle off: the struck unit stays put")
+	check_eq(r["hurt"], [5, 5], "cradle off: a plain collision, both hurt")
+
+	r = await _cradle(4, [0], 6)
+	check_eq(r["at"], [3], "crash: a lone slide stops at the map edge")
+	check_eq(r["hurt"], [5], "crash: and takes the crash damage")

@@ -19,7 +19,7 @@ class CameraDummy:
 		anim.name = "AnimationPlayer"
 		add_child(anim)
 	func _ready() -> void:
-		pass
+		pass	# skips BattleCamera's make_current() (see above)
 	func pan_to(target_pos: Vector2, _duration: float = 0.0) -> void:
 		pan_calls.append(target_pos)
 

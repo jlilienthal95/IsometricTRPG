@@ -32,11 +32,10 @@ var _abort_current: bool = false
 # is a real decision — you don't get to take it back once it's paid off.
 var struck_hazard: bool = false
 
-# Direction of the step currently being executed, as a unit Vector3i on the
-# XY plane. Vector3i.ZERO means "not moving" — a real direction is never zero.
+# Direction of the step currently being executed. NONE means "not moving".
 # Effects read this to know which way an actor was travelling when it entered
 # their tile.
-var direction: Vector3i = Vector3i.ZERO
+var direction: Direction.Cardinal = Direction.NONE
 
 func setup(grid, effect_executor, get_world_pos: Callable, camera: BattleCamera) -> void:
 	_grid = grid
@@ -57,6 +56,17 @@ func start_sequence(actor, sequence: MovementSequence) -> void:
 	if not _is_moving:
 		await _drain_queue(actor)
 
+# Moves `actor` next, in the session already running if there is one (after
+# the sequence that's finishing now), else as a fresh session. For a push one
+# movement sets off for ANOTHER actor (momentum passed to a unit it struck):
+# queuing it keeps the whole chain one awaited session on the one mover.
+func chain_sequence(actor, sequence: MovementSequence) -> void:
+	sequence.actor = actor
+	if _is_moving:
+		_queue.append(sequence)
+	else:
+		await start_sequence(actor, sequence)
+
 # Replaces everything still pending with a new sequence, and stops the current
 # sequence after the step it's on finishes. This is what movement-modifying
 # effects call — the actor abandons wherever it was headed and follows the new
@@ -75,9 +85,14 @@ func _drain_queue(actor) -> void:
 	_is_moving = true
 	# fresh movement session — forget any hazard struck on the previous one
 	struck_hazard = false
+	var moved := [actor]	# everyone this session moved, to settle them at the end
 	while not _queue.is_empty():
 		var sequence: MovementSequence = _queue.pop_front()
-		var completed: bool = await _execute_sequence(actor, sequence)
+		# a sequence may move someone else (the unit a slider struck)
+		var who = sequence.actor if sequence.actor != null else actor
+		if not moved.has(who):
+			moved.append(who)
+		var completed: bool = await _execute_sequence(who, sequence)
 		# on_complete fires ONLY for a sequence that ran to its natural end.
 		# A sequence cut short by interrupt_with_sequence() (e.g. a slip
 		# redirected by wind, or a walk redirected into a slip) is abandoned —
@@ -86,8 +101,10 @@ func _drain_queue(actor) -> void:
 		if completed and sequence.on_complete.is_valid():
 			await sequence.on_complete.call()
 
-	actor.play_idle()
-	direction = Vector3i.ZERO
+	for who in moved:
+		if is_instance_valid(who):
+			who.play_idle()
+	direction = Direction.NONE
 	_is_moving = false
 	emit_signal("movement_complete", actor)
 
@@ -114,8 +131,8 @@ func _execute_sequence(actor, sequence: MovementSequence) -> bool:
 		actor.set_effect_alpha(1.0)
 
 		var from: Vector3i = actor.grid_position
-		var delta: Vector3i = step.cell - from
-		direction = Constants.direction_step(delta)
+		# read on the ground: an up/down step is still a plain cardinal heading
+		direction = Direction.between(from, step.cell)
 
 		# move_actor returns a rider (a unit carried on a walkable object's top)
 		# when this actor is such an object — it's already been relocated on the
@@ -191,6 +208,9 @@ func _tile_has_live_effect(tile: BattleTileData, suppressed: Array[EffectId.Id])
 		if not suppressed.has(instance.effect_id):
 			return true
 	return false
+	
+func is_moving() -> bool:
+	return _is_moving
 
 # dims/undims the actor when passing beneath a water tile one elevation up
 func _update_water_state(actor, cell: Vector3i) -> void:

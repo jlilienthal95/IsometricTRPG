@@ -5,10 +5,11 @@ extends Node2D
 # that operates on a click-and-drag multi-tile selection.
 #
 # The debug panel bypasses BattleManager's state machine entirely (it calls
-# EffectExecutor/BattleGrid directly), which is why _on_effect_applied and
-# _on_effect_removed explicitly restore the HUD via _battle_ui.fade_in()
-# after acting — in real gameplay that's BattleUI._on_state_changed()'s job,
-# triggered by a state transition, but no state transition happens here.
+# EffectExecutor/BattleGrid directly). Every panel action goes through _run():
+# by default the CinematicDirector runs in quick mode, so changes land at once
+# with no camera beats; with "Play cinematics" on, the beats play and the HUD
+# is restored afterwards (in real gameplay that's BattleUI._on_state_changed()'s
+# job, triggered by a state transition, but no state transition happens here).
 # =============================================================================
 
 var show_grid: bool = false
@@ -55,8 +56,9 @@ func _ready() -> void:
 	_debug_panel.terrain_selected.connect(_on_terrain_selected)
 	_debug_panel.effect_applied.connect(_on_effect_applied)
 	_debug_panel.effect_removed.connect(_on_effect_removed)
+	_debug_panel.effects_cleared.connect(_on_effects_cleared)
 	_debug_panel.walkable_toggled.connect(_on_walkable_toggled)
-	_debug_panel.tick_requested.connect(_tick_selected_tiles)
+	_debug_panel.tick_requested.connect(func(): await _run(_tick_selected_tiles, {"kind": "tick"}))
 	_debug_panel.visible = false
 	
 	var canvas = CanvasLayer.new()
@@ -146,7 +148,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_add_cell_at_screen_pos(event.global_position)
 
 	if event.is_action_pressed("ui_accept"):
-		await _tick_selected_tiles()
+		await _run(_tick_selected_tiles, {"kind": "tick"})
 
 # resolves the tile under screen_pos and adds it to the selection if it
 # isn't already there (drag can pass back over the same tile repeatedly).
@@ -191,65 +193,112 @@ func _refresh_selection_highlight() -> void:
 # ACTIONS — all operate over the full selection, not a single tile
 # =============================================================================
 
-func _tick_selected_tiles() -> void:
+# runs one panel action over the selection, then shows what it did and why
+# (DebugExplainer diffs every tile and actor before/after). Quick (the
+# default): the director skips every staged beat, so nothing pans, zooms or
+# hides the HUD; effect visuals still play. With "Play cinematics" on, the
+# beats play as in a real turn and the HUD is restored once the last one is
+# done (apply_effect's await only covers the handler's immediate resolve, not
+# the beats it queues). `info` describes the action for the explanation:
+# { kind, effect_id, direction }.
+func _run(action: Callable, info: Dictionary) -> void:
 	if _selected_cells.is_empty():
 		return
-	var context = EffectContext.create(_battle_grid, _unit_mover, _effect_executor)
-	for cell in _selected_cells:
-		var tile = _battle_grid.get_tile(cell)
-		if tile == null or tile.active_effects.is_empty():
-			continue
-		for instance in tile.active_effects.duplicate():
-			await _effect_executor.process_tick(tile, instance, context, true)
-	_debug_panel.refresh_selection_info(_selected_cells, _battle_grid)
-	BattleManager.current_state = BattleManager.BattleState.ACTION_SELECT
-	
-func _on_terrain_selected(terrain_type: int) -> void:
-	for cell in _selected_cells:
-		var tile = _battle_grid.get_tile(cell)
-		if tile == null:
-			continue
-		tile.terrain_type = terrain_type
-		_tile_visual_manager.refresh(tile)
-	_debug_panel.refresh_selection_info(_selected_cells, _battle_grid)
-
-func _on_effect_applied(effect_id: EffectId.Id) -> void:
-	for cell in _selected_cells:
-		var tile = _battle_grid.get_tile(cell)
-		if tile == null:
-			continue
-		await _effect_executor.apply_effect(tile, effect_id)
-	_debug_panel.refresh_selection_info(_selected_cells, _battle_grid)
-	# apply_effect()'s await only covers the handler's immediate resolve, NOT
-	# the cinematic beat it enqueues on CinematicDirector — with multiple
-	# selected tiles, later beats can still be mid-flight (each re-hiding the
-	# HUD via begin_sequence -> fade_out) after this loop has finished.
-	# wait_until_idle() ensures fade_in() happens after every enqueued beat
-	# is actually done, not just after this loop returns.
 	var director := _get_cinematic_director()
+	var quick: bool = director != null and not _debug_panel.play_cinematics
+	var explainer := DebugExplainer.new()
+	explainer.begin(_battle_grid, _effect_executor)
+	if quick:
+		director.quick = true
+	await action.call()
+	if quick:
+		director.quick = false
 	if director != null:
 		await director.wait_until_idle()
-	await _battle_ui.fade_in()
+	info["cells"] = _selected_cells.duplicate()
+	info["targets"] = _targets().map(DebugExplainer.key_of)
+	_debug_panel.show_explanation(explainer.finish(info))
+	_debug_panel.refresh_selection_info(_selected_cells, _battle_grid)
+	if not quick:
+		await _battle_ui.fade_in()
+
+func _selected_tiles() -> Array[BattleTileData]:
+	var tiles: Array[BattleTileData] = []
+	for cell in _selected_cells:
+		var tile := _battle_grid.get_tile(cell)
+		if tile != null:
+			tiles.append(tile)
+	return tiles
+
+# the units standing on the selected tiles (riders on object tops included)
+func _selected_units() -> Array[Unit]:
+	var units: Array[Unit] = []
+	for tile in _selected_tiles():
+		var unit = tile.unit_ref
+		if unit is Unit and is_instance_valid(unit) and not units.has(unit):
+			units.append(unit)
+	return units
+
+# what the panel's "On" choice points the effect actions at: tiles, the units
+# on them, or both (tiles first, so a unit sees its tile's effect land first)
+func _targets() -> Array:
+	var out: Array = []
+	if _debug_panel.target != DebugPanel.Target.UNITS:
+		out.append_array(_selected_tiles())
+	if _debug_panel.target != DebugPanel.Target.TILES:
+		out.append_array(_selected_units())
+	return out
+
+# tiles tick as on the terrain turn; units as at the end of their own turn
+# (turn-end hook, then the countdown), so each behaves as it does in play
+func _tick_selected_tiles() -> void:
+	var context = EffectContext.create(_battle_grid, _unit_mover, _effect_executor)
+	for target in _targets():
+		if target is Unit:
+			await BattleManager._process_unit_turn_end_effects(target)
+			continue
+		for instance in target.active_effects.duplicate():
+			await _effect_executor.process_tick(target, instance, context, true)
+	BattleManager.current_state = BattleManager.BattleState.ACTION_SELECT
+
+func _on_terrain_selected(terrain_type: int) -> void:
+	await _run(func():
+		for tile in _selected_tiles():
+			tile.terrain_type = terrain_type
+			_tile_visual_manager.refresh(tile)
+	, {"kind": "terrain"})
+
+# `direction` is the panel's chosen heading (ZERO for none): handed to the
+# effect through its context, exactly as a cast or a map hazard would
+func _on_effect_applied(effect_id: EffectId.Id, direction: Direction.Cardinal) -> void:
+	await _run(func():
+		var context := EffectContext.create(_battle_grid, _unit_mover, _effect_executor)
+		context.direction = direction
+		for target in _targets():
+			await _effect_executor.apply_effect(target, effect_id, -1, context)
+	, {"kind": "apply", "effect_id": effect_id, "direction": direction})
 
 func _on_effect_removed(effect_id: EffectId.Id) -> void:
-	for cell in _selected_cells:
-		var tile = _battle_grid.get_tile(cell)
-		if tile == null:
-			continue
-		await _effect_executor.remove_effect(tile, effect_id)
-	_debug_panel.refresh_selection_info(_selected_cells, _battle_grid)
-	var director := _get_cinematic_director()
-	if director != null:
-		await director.wait_until_idle()
-	await _battle_ui.fade_in()
+	await _run(func():
+		for target in _targets():
+			if target.has_effect(effect_id):
+				await _effect_executor.remove_effect(target, effect_id)
+	, {"kind": "remove", "effect_id": effect_id})
+
+func _on_effects_cleared() -> void:
+	await _run(func():
+		for target in _targets():
+			var effects: Array = target.active_effects if target is BattleTileData else target.data.active_effects
+			for instance in effects.duplicate():
+				if target.has_effect(instance.effect_id):	# an earlier removal may have taken it
+					await _effect_executor.remove_effect(target, instance.effect_id)
+	, {"kind": "clear"})
 
 func _on_walkable_toggled(value: bool) -> void:
-	for cell in _selected_cells:
-		var tile = _battle_grid.get_tile(cell)
-		if tile == null:
-			continue
-		tile.is_walkable = value
-	_debug_panel.refresh_selection_info(_selected_cells, _battle_grid)
+	await _run(func():
+		for tile in _selected_tiles():
+			tile.is_walkable = value
+	, {"kind": "walkable"})
 
 # =============================================================================
 # DRAWING
@@ -352,8 +401,8 @@ func _describe_tile_effect(inst: EffectInstance) -> String:
 			parts.append(_c(C_DIM, "reverts on removal"))
 	if config != null and config.spreads_to_tile_on_turn_end and inst.ticks_active < config.min_ticks_before_spread:
 		parts.append(_c(C_DIM, "spreads in %d" % (config.min_ticks_before_spread - inst.ticks_active)))
-	if inst.direction != Vector3i.ZERO:
-		parts.append(_c(C_DIM, "dir (%d, %d)" % [inst.direction.x, inst.direction.y]))
+	if inst.direction != Direction.NONE:
+		parts.append(_c(C_DIM, "dir %s" % Direction.name_of(inst.direction)))
 	if handler == null:
 		parts.append(_c(C_BAD, "NO HANDLER"))
 	return _c(C_DIM, " · ").join(parts)

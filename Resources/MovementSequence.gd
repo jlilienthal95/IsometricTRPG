@@ -16,6 +16,11 @@ enum MovementType {
 
 var steps: Array[MovementStep] = []
 
+# Who this sequence moves. null = whoever the movement session was started
+# for. Set when one session moves several actors in turn: a slider stops and
+# the unit it struck slides on (ForcedMovement's momentum transfer).
+var actor = null
+
 # Which locomotion animation the actor plays for this sequence. UnitMover
 # passes this straight to actor.play_movement() — it never maps the enum to
 # an animation name itself, so adding a type only touches Unit.play_movement.

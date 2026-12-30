@@ -28,7 +28,12 @@ var _tile_event: TileEvent = null
 # Line abilities (AbilityLine / RangeShape.STRAIGHT): the tiles the line covers,
 # in travel order, and its heading. Empty for every other ability.
 var _line_cells: Array[Vector3i] = []
-var _line_direction: Vector2i = Vector2i.ZERO
+var _line_direction: Direction.Cardinal = Direction.NONE
+# the one EffectContext every effect this cast applies receives (tile effects,
+# rider effects, anything they set off). Its direction is the cast's heading:
+# the line's for a line ability, caster -> target otherwise. Effects that care
+# about a heading (WINDY) take it in on_applied; the rest never look.
+var _effect_context: EffectContext = null
 
 # initializes the executor with references it needs every battle
 func setup(grid: BattleGrid, mover: UnitMover, director: CinematicDirector) -> void:
@@ -61,7 +66,7 @@ func execute_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, 
 	# a line ability hits every tile of the chosen direction's line; the clicked
 	# cell only picks the direction. Aim (facing, camera) at the line's first tile.
 	_line_cells = []
-	_line_direction = Vector2i.ZERO
+	_line_direction = Direction.NONE
 	if AbilityLine.is_line_ability(ability):
 		_line_direction = AbilityLine.direction_to(caster.grid_position, target_cell)
 		_line_cells = AbilityLine.cells(_grid, caster.grid_position, _line_direction, ability)
@@ -87,12 +92,15 @@ func _execute_sequence() -> void:
 	_face_target()
 	
 	_tile_event = TileEvent.create(TileEvent.Type.NONE, _caster, _ability.ability_force)
+	_effect_context = EffectContext.create(_grid, _unit_mover, _effect_executor)
+	_effect_context.direction = _cast_heading()
 	if _ability.animation_path == AbilityData.AnimationPath.PROJECTILE:
 		_tile_event.type = TileEvent.Type.PROJECTILE_LANDED
 
 	# 0. resolve the outcome up front (actor targets only) so a lethal blow can
 	#    swap to the finisher animation; the same result is reused at apply time
-	if _single_target is Unit or _single_target is BattleObject:
+	#    An ability that doesn't strike actors never rolls (no miss, no damage)
+	if _ability.strikes_actors and (_single_target is Unit or _single_target is BattleObject):
 		_result = _action_resolver.resolve(_caster, _single_target, _ability)
 		if not _result.is_miss:
 			_tile_event.type = TileEvent.Type.ABILITY_HIT
@@ -256,10 +264,18 @@ func resolve_ability(action_resolver: ActionResolver) -> void:
 	if _single_target is BattleTileData:
 		if not _ability.effects.is_empty():
 			for effect_id in _ability.effects.keys():
-				await _effect_executor.apply_effect(_single_target, effect_id)
+				await _effect_executor.apply_effect(_single_target, effect_id, -1, _effect_context)
 		return
 		
 	if _single_target == null:
+		return
+
+	# no strike: the effects go on the target's tile only, as a line's would
+	if not _ability.strikes_actors:
+		var tile := _grid.get_tile(_single_target.grid_position)
+		for effect_id in _ability.effects.keys():
+			if tile != null:
+				await _effect_executor.apply_effect(tile, effect_id, -1, _effect_context)
 		return
 
 	# reuse the outcome resolved in _execute_sequence (so hit/crit isn't re-rolled
@@ -287,14 +303,13 @@ func _hit_actor(target: BattleActor, result: ActionResult, event: TileEvent, eve
 		# apply the ability's rider effects to the target and its tile
 		if not _ability.effects.is_empty():
 			for effect in _ability.effects.keys():
-				var context = EffectContext.create(_grid, _unit_mover, _effect_executor)
 				if is_instance_valid(target):
 					if target is Unit:
-						await _effect_executor.apply_effect_to_unit_and_tile(target, effect, context)
+						await _effect_executor.apply_effect_to_unit_and_tile(target, effect, _effect_context)
 					else:
-						await _effect_executor.apply_effect(target, effect)
+						await _effect_executor.apply_effect(target, effect, -1, _effect_context)
 				else:
-					await _effect_executor.apply_effect(tile, effect)
+					await _effect_executor.apply_effect(tile, effect, -1, _effect_context)
 	else:
 		if target is Unit:
 			target.set_facing_toward(target.grid_position, _caster.grid_position)
@@ -331,21 +346,36 @@ func _execute_line(caster_impact_delay: float) -> void:
 		await _wait(strike)
 
 		var tile := _grid.get_tile(cell)
-		for actor in _grid.get_actors_stacked_at(cell):
-			if hit.has(actor) or not is_instance_valid(actor) or not actor.is_alive():
-				continue
-			hit[actor] = true
-			var result := _action_resolver.resolve(_caster, actor, _ability)
-			var event := TileEvent.create(TileEvent.Type.NONE if result.is_miss else TileEvent.Type.ABILITY_HIT, _caster, _ability.ability_force)
-			event.direction = Vector3i(_line_direction.x, _line_direction.y, 0)
-			await _hit_actor(actor, result, event, tile)
-		for effect_id in _ability.effects.keys():
-			if tile != null:
-				await _effect_executor.apply_effect(tile, effect_id)
+		if _ability.strikes_actors:
+			for actor in _grid.get_actors_stacked_at(cell):
+				if hit.has(actor) or not is_instance_valid(actor) or not actor.is_alive():
+					continue
+				hit[actor] = true
+				var result := _action_resolver.resolve(_caster, actor, _ability)
+				var event := TileEvent.create(TileEvent.Type.NONE if result.is_miss else TileEvent.Type.ABILITY_HIT, _caster, _ability.ability_force)
+				event.direction = _line_direction
+				await _hit_actor(actor, result, event, tile)
+		if _ability.effect_timing == AbilityData.EffectTiming.ON_IMPACT:
+			await _lay_line_effects(tile)
 
 	# let the last tile's animation play out before the sequence wraps up
 	while last_effect != null and is_instance_valid(last_effect) and not last_effect.is_complete():
 		await get_tree().process_frame
+
+	# AFTER_ANIMATION: the visual is done, now the effects land. From the far
+	# end back toward the caster, so whatever an effect sets off on a tile (a
+	# gust shoving its occupant down the line) finds the rest of the line
+	# already in place ahead of it, and the tiles ahead already cleared
+	if _ability.effect_timing == AbilityData.EffectTiming.AFTER_ANIMATION:
+		for i in range(_line_cells.size() - 1, -1, -1):
+			await _lay_line_effects(_grid.get_tile(_line_cells[i]))
+
+# the ability's effects on one tile of its line
+func _lay_line_effects(tile: BattleTileData) -> void:
+	if tile == null:
+		return
+	for effect_id in _ability.effects.keys():
+		await _effect_executor.apply_effect(tile, effect_id, -1, _effect_context)
 
 func _launch_effect() -> AbilityVisual:
 	if _ability.animation_id == "" or not AbilitySceneRegistry.SCENES.has(_ability.animation_id):
@@ -375,6 +405,15 @@ func _get_caster_anim_fps(anim: AbilityData.UnitAnimation) -> float:
 func _get_ability_anim_fps() -> float:
 	return _ability.animation_fps if _ability.animation_fps > 0 else 12.0
 
+# which way this cast is heading: down its line, else from the caster toward
+# the target. NONE only for a cast on the caster's own tile.
+func _cast_heading() -> Direction.Cardinal:
+	if _line_direction != Direction.NONE:
+		return _line_direction
+	if _target_tile != null:
+		return Direction.between(_caster.grid_position, _target_tile.cell)
+	return Direction.NONE
+
 func _clear_context() -> void:
 	_caster = null
 	_single_target = null
@@ -384,4 +423,5 @@ func _clear_context() -> void:
 	_result = null
 	_tile_event = null
 	_line_cells = []
-	_line_direction = Vector2i.ZERO
+	_line_direction = Direction.NONE
+	_effect_context = null

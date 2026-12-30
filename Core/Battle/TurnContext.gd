@@ -14,7 +14,7 @@ var reachable_move_cells: Dictionary = {} # Vector3i : target_isValid
 var ability: AbilityData = null
 var ability_query: RangeQuery = null
 var reachable_target_cells: Dictionary = {} # Vector3i : target_isValid
-# line abilities (AbilityLine): { Vector2i direction: Array[Vector3i] }. Every
+# line abilities (AbilityLine): { Vector3i direction: Array[Vector3i] }. Every
 # cell of every line is a valid target; choosing one picks its whole line.
 var ability_lines: Dictionary = {}
 

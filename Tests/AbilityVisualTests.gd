@@ -82,20 +82,26 @@ func _test_visual(key: String) -> void:
 
 	# travel (single-target abilities): reaches the end and completes
 	var target := _caster.global_position + Vector2(48, 24)
-	var state := {"done": false}
+	# recorded from signals: some visuals free themselves once they arrive
+	var animated: bool = visual.get_node("AbilitySprite") is AnimatedSprite2D
+	var state := {"done": false, "started": visual.has_started_animation()}
 	visual.visual_complete.connect(func(): state["done"] = true)
+	visual.animation_started.connect(func(): state["started"] = true)
 	visual.travel(target, ability, _camera)
 	var finished: bool = await wait_until(func(): return state["done"], TIMEOUT)
 	check(finished, "%s: travel completes" % key)
-	check(visual.has_started_animation() or not visual.get_node("AbilitySprite") is AnimatedSprite2D,
-		"%s: its animation started during travel" % key)
+	check(state["started"] or not animated, "%s: its animation started during travel" % key)
 
 	# per-tile playback (line abilities): plays on the tile, then frees itself
+	# tracked by signals, not by holding the node: it frees itself when done
 	var tile_visual := _spawn(key, ability)
 	var tile_pos := _caster.global_position + Vector2(-64, 32)
+	var tile_state := {"complete": false, "freed": false}
+	tile_visual.visual_complete.connect(func(): tile_state["complete"] = true)
+	tile_visual.tree_exited.connect(func(): tile_state["freed"] = true)
 	tile_visual.play_on_tile(tile_pos, ability)
 	check_eq(tile_visual.global_position, tile_pos, "%s: per-tile instance is centered on its tile" % key)
-	var completed: bool = await wait_until(func(): return not is_instance_valid(tile_visual) or tile_visual.is_complete(), TIMEOUT)
+	var completed: bool = await wait_until(func(): return tile_state["complete"], TIMEOUT)
 	check(completed, "%s: per-tile instance plays once and completes (no hang on looping animations)" % key)
-	await get_tree().process_frame
-	check(not is_instance_valid(tile_visual), "%s: per-tile instance frees itself" % key)
+	await wait_until(func(): return tile_state["freed"], 1.0)
+	check(tile_state["freed"], "%s: per-tile instance frees itself" % key)

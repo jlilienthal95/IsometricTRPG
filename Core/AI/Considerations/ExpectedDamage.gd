@@ -28,8 +28,8 @@ func score_each(candidates: Array[ActionCandidate], context: AIContext) -> Array
 func calc_damage(candidate: ActionCandidate, context: AIContext) -> float:
 	var caster: Unit = context.acting_unit
 	var ability: AbilityData = candidate.ability
-	if ability == null:
-		return 0.0
+	if ability == null or not ability.strikes_actors:
+		return 0.0	# no strike, no damage (any harm comes from its effects)
 
 	var targets: Array[BattleActor] = []
 	if AbilityLine.is_line_ability(ability):

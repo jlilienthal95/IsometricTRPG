@@ -1,6 +1,9 @@
 class_name BattleCamera
 extends Camera2D
 
+signal pan_settled
+signal zoom_settled
+
 @export var pan_speed: float = 0.3       # default seconds to pan to target
 @export var follow_speed: float = 10.0   # follow re-pan interval reference — see follow()
 @onready var cam_animation_player: AnimationPlayer = $AnimationPlayer
@@ -31,11 +34,19 @@ func setup(cursor: Node2D) -> void:
 # whichever was last driving position, this call takes ownership.
 func pan_to(target_pos: Vector2, duration: float = pan_speed) -> void:
 	stop_following()
-	if _position_tween != null and _position_tween.is_valid():
-		_position_tween.kill()
+	cancel_pan()
 	_position_tween = create_tween()
 	_position_tween.tween_property(self, "position", target_pos, duration)
-	await _position_tween.finished
+	_position_tween.finished.connect(func(): pan_settled.emit(), CONNECT_ONE_SHOT)
+	await pan_settled
+	
+# stops whatever pan or follow step is moving the camera and releases anyone
+# awaiting it. Every position change goes through here: killing a tween
+# directly never emits its finished signal, and its waiter would hang forever.
+func cancel_pan() -> void:
+	if _position_tween != null and _position_tween.is_valid():
+		_position_tween.kill()
+		pan_settled.emit()
 	
 # continuously tracks a moving node (e.g. a flying projectile) by re-issuing
 # short pans toward its current position every frame. This is now just a
@@ -48,11 +59,13 @@ func follow(node: Node2D, speed: float = follow_speed) -> void:
 	_follow_target = node
 	_following = true
 	while _following and is_instance_valid(node):
-		if _position_tween != null and _position_tween.is_valid():
-			_position_tween.kill()
+		cancel_pan()
 		_position_tween = create_tween()
 		_position_tween.tween_property(self, "position", node.global_position, 1.0 / speed)
-		await _position_tween.finished
+		_position_tween.finished.connect(func(): pan_settled.emit(), CONNECT_ONE_SHOT)
+		# pan_settled, not the tween's finished: when a pan_to / snap_to takes
+		# over, cancel_pan() releases this loop too, so it can see it's done
+		await pan_settled
 		await get_tree().process_frame
 
 func stop_following() -> void:
@@ -61,13 +74,11 @@ func stop_following() -> void:
 	
 func stop_following_instant() -> void:
 	stop_following()
-	if _position_tween != null and _position_tween.is_valid():
-		_position_tween.kill()
+	cancel_pan()
 
 func snap_to(target_pos: Vector2) -> void:
 	stop_following()
-	if _position_tween != null and _position_tween.is_valid():
-		_position_tween.kill()
+	cancel_pan()
 	position = target_pos
 
 # player-driven free pan (WASD). Nudges position by `offset` this frame, taking
@@ -78,8 +89,7 @@ func snap_to(target_pos: Vector2) -> void:
 # the player isn't panning simply reclaims ownership on its next call.
 func pan_manual(offset: Vector2) -> void:
 	stop_following()
-	if _position_tween != null and _position_tween.is_valid():
-		_position_tween.kill()
+	cancel_pan()
 	position += offset
 
 # =============================================================================
@@ -87,13 +97,18 @@ func pan_manual(offset: Vector2) -> void:
 # =============================================================================
 
 func _tween_zoom(target: Vector2, duration: float) -> void:
-	if _zoom_tween != null and _zoom_tween.is_valid():
-		_zoom_tween.kill()
+	_cancel_zoom()
 	_zoom_tween = create_tween()
 	_zoom_tween.tween_property(self, "zoom", target, duration)
-	await _zoom_tween.finished
-	#zoom_settled.emit()
-
+	_zoom_tween.finished.connect(func(): zoom_settled.emit(), CONNECT_ONE_SHOT)
+	await zoom_settled
+	
+func _cancel_zoom() -> void:
+	if _zoom_tween != null and _zoom_tween.is_valid():
+		_zoom_tween.kill()
+		zoom_settled.emit()
+	
+	
 func zoom_in() -> void:
 	await _tween_zoom(Vector2(1.5, 1.5), 0.3)
 

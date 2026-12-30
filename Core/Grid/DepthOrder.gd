@@ -16,6 +16,8 @@ extends RefCounted
 #   O - 6..-4 ....... overlays on an object's top  the OBJECT's band so the whole
 #   O - 3 ........... cursor on an object's top    stack stays behind whatever
 #   O - 2 ........... unit riding on the object    hides the object)
+#   O - 1 ........... floating marker (wind arrow): over every actor and shadow
+#                     in its band, still hidden by terrain in front of the cell
 #
 # where O = L*S and L is the elevation of the lowest tile drawn in front of the
 # cell. With nothing in front, L = MAX_ELEVATION + 1 (the UNOCCLUDED band), so
@@ -34,6 +36,7 @@ const SLOT_TOP_EFFECT := -7
 const SLOT_TOP_OVERLAY := -7		# + tier 1..3
 const SLOT_TOP_CURSOR := -3
 const SLOT_RIDER := -2
+const SLOT_FLOATING := -1
 
 static func terrain_z(elevation: int, z_offset: int = 0) -> int:
 	return elevation * Constants.Z_INDEX_LAYER_STRIDE + z_offset
@@ -66,6 +69,13 @@ static func overlay_z(grid: BattleGrid, cell: Vector3i, tier: int) -> int:
 	if top_base != null:
 		return _band(grid, top_base) + SLOT_TOP_OVERLAY + tier
 	return terrain_z(cell.z) + tier
+
+# a marker that must read over units and their shadows (the wind arrow): the
+# top slot of the cell's band, so it floats over every actor there but is
+# still hidden by any terrain drawn in front of the cell, like the units are
+static func floating_z(grid: BattleGrid, cell: Vector3i) -> int:
+	var top_base = _object_top_base(grid, cell)
+	return _band(grid, top_base if top_base != null else cell) + SLOT_FLOATING
 
 # the selection cursor. On an object's top it joins that object's stack; on
 # terrain it draws above every terrain layer (see SLOT_CURSOR).

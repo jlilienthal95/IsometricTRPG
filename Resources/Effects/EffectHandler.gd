@@ -110,6 +110,15 @@ func on_actor_entered_tile(actor: BattleActor, tile: BattleTileData, instance: E
 func on_tile_event(tile: BattleTileData, event: TileEvent, instance: EffectInstance, context: EffectContext) -> void:
 	pass
 
+# override to set up an instance from the situation it was applied in (e.g. a
+# directional effect taking context.direction). Runs every time the effect
+# lands on a target, before the immediate resolve: refreshed is true when the
+# target already had it, so each effect decides what a reapplication changes.
+# Default no-op.
+@warning_ignore("unused_parameter")
+func on_applied(target, instance: EffectInstance, context: EffectContext, refreshed: bool) -> void:
+	pass
+
 # override to clean up when this effect is removed, for ANY reason (expired,
 # neutralized, melted). Fires after the effect is off the target; terrain that
 # was reversibly converted is already restored by the time this runs. Default
@@ -236,7 +245,7 @@ func _spread_effect(target, effect_id: EffectId.Id, context: EffectContext, tick
 	if target.has_effect(effect_id):
 		DebugLog.effects("spread skipped — %s already present on target" % EffectId.Id.keys()[effect_id])
 		return
-	await context.executor.apply_effect(target, effect_id, ticks)
+	await context.executor.apply_effect(target, effect_id, ticks, context)
 
 # spreads this effect to whoever occupies the given tile, respecting
 # susceptible terrain rules — only ignites the occupant if the tile

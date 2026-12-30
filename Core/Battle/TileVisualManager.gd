@@ -44,6 +44,8 @@ var _highlight_manager: HighlightManager = null
 # directional force arrows (wind/magnetics), keyed per cell like _effect_lights
 # so a tile refresh updates just its own arrow. Cell -> arrow Node2D.
 var _effect_direction_indicators: Dictionary = {}
+# directional effects that also show drifting motes over their tiles (WindDrift)
+const DRIFTING_EFFECTS: Array[EffectId.Id] = [EffectId.Id.WINDY]
 
 # effect lights — one PointLight2D per affected tile
 # Vector3i -> PointLight2D
@@ -64,7 +66,7 @@ func setup(grid: BattleGrid, terrain_layers: Node2D, highlight_manager: Highligh
 # DIRECTIONAL FORCE INDICATORS (wind / magnetics)
 #
 # Part of the persistent effect-visual refresh (like the glow), NOT a
-# handler-facing API: an effect opts in simply by setting a non-zero `direction`
+# handler-facing API: an effect opts in simply by setting a `direction` (not NONE)
 # on its EffectInstance, and refresh() draws the matching arrow — colored from
 # the shared EFFECT_COLORS pipeline and pointing that way. Handlers never touch
 # the visual manager.
@@ -77,7 +79,7 @@ func setup(grid: BattleGrid, terrain_layers: Node2D, highlight_manager: Highligh
 func _refresh_direction_indicator(tile: BattleTileData) -> void:
 	var directional: EffectInstance = null
 	for instance in tile.active_effects:
-		if instance.direction != Vector3i.ZERO:
+		if instance.direction != Direction.NONE:
 			directional = instance
 			break
 
@@ -86,53 +88,26 @@ func _refresh_direction_indicator(tile: BattleTileData) -> void:
 		return
 
 	var cell := tile.cell
-	var from := _cell_to_world(cell)
-	var to := _cell_to_world(cell + directional.direction)
-	var arrow := _make_direction_arrow(get_effect_color(directional.effect_id))
+	var arrow := DirectionArrow.new()
+	arrow.setup(directional.direction, get_effect_color(directional.effect_id))
 	add_child(arrow)
-	# lift onto the tile face — _cell_to_world sits near the tile's bottom origin,
-	# so nudge up by the tile origin offset to center the arrow on the diamond
-	arrow.global_position = from + Vector2(0, -(Constants.TILE_ORIGIN_OFFSET / 2))
-	arrow.rotation = (to - from).angle()	# heading unaffected by the vertical nudge
-	arrow.z_index = _highlight_manager.highlight_z(cell, HighlightManager.Tier.ARROW)
+	# wind also gets motes drifting through the air over the tile; a child of
+	# the arrow, so they share its place and layer and go when it goes
+	if DRIFTING_EFFECTS.has(directional.effect_id):
+		var drift := WindDrift.new()
+		drift.setup(directional.direction, get_effect_color(directional.effect_id))
+		arrow.add_child(drift)
+	# onto the middle of the tile face (_cell_to_world sits near the diamond's
+	# bottom), on a whole pixel so the art stays crisp; the arrow draws its own
+	# heading, nothing is rotated
+	arrow.global_position = (_cell_to_world(cell) + Vector2(0, -(Constants.TILE_ORIGIN_OFFSET / 2))).round()
+	arrow.z_index = DepthOrder.floating_z(_grid, cell)	# over units and shadows
 	_effect_direction_indicators[cell] = arrow
 
 func _remove_direction_indicator(cell: Vector3i) -> void:
 	if _effect_direction_indicators.has(cell):
 		_effect_direction_indicators[cell].queue_free()
 		_effect_direction_indicators.erase(cell)
-
-# a flat chevron pointing along +X (screen right); rotation aims it at the flow.
-# Half the previous size, with a dark outline so the fill (which shares its
-# effect's glow color) still reads over that same-colored tile glow.
-const ARROW_OUTLINE_COLOR := Color(0.05, 0.05, 0.05, 0.9)
-const ARROW_OUTLINE_WIDTH := 2.0
-
-func _make_direction_arrow(color: Color) -> Node2D:
-	var shape := PackedVector2Array([
-		Vector2(5, 0), Vector2(-3, -4), Vector2(-1, 0), Vector2(-3, 4)
-	])
-	var arrow := Node2D.new()
-
-	# dark outline underneath (closed loop; append the first point to close it)
-	var outline := Line2D.new()
-	var loop := shape.duplicate()
-	loop.append(shape[0])
-	outline.points = loop
-	outline.width = ARROW_OUTLINE_WIDTH
-	outline.default_color = ARROW_OUTLINE_COLOR
-	outline.joint_mode = Line2D.LINE_JOINT_ROUND
-	outline.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	outline.end_cap_mode = Line2D.LINE_CAP_ROUND
-	arrow.add_child(outline)
-
-	# colored fill on top
-	var fill := Polygon2D.new()
-	fill.polygon = shape
-	fill.color = color
-	arrow.add_child(fill)
-
-	return arrow
 
 # =============================================================================
 # EFFECT VISUALS

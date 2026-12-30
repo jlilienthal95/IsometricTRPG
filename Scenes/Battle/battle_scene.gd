@@ -143,7 +143,7 @@ func _setup_systems() -> void:
 	_unit_ability_executor.setup(_battle_grid, _unit_mover, _cinematic_director)
 
 	# effect executor
-	_effect_executor.setup(_battle_grid, _unit_mover, _battle_camera, _tile_visual_manager)
+	_effect_executor.setup(_battle_grid, _unit_mover, _battle_camera, _tile_visual_manager, _cinematic_director)
 	
 	# unit mover
 	_unit_mover.setup(_battle_grid, _effect_executor, grid_to_world, _battle_camera)

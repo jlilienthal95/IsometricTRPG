@@ -42,7 +42,7 @@ func get_effect_config() -> EffectConfig:
 # redirect its in-progress movement (interrupt) along its travel direction.
 # The slide is unbounded (999) — pure momentum, it goes until something stops it.
 func on_actor_entered_tile(actor: BattleActor, tile: BattleTileData, instance: EffectInstance, context: EffectContext) -> void:
-	if context.mover == null or context.mover.direction == Vector3i.ZERO:
+	if context.mover == null or context.mover.direction == Direction.NONE:
 		return
 	await _slide.execute(actor, context.mover.direction, 999, context, true)
 
@@ -64,9 +64,9 @@ func on_tile_event(tile: BattleTileData, event: TileEvent, instance: EffectInsta
 			# knockback heads the way the event says (a line ability's direction),
 			# else away from the caster, source -> target cell
 			var direction := event.direction
-			if direction == Vector3i.ZERO:
-				direction = Constants.direction_between(event.caster.grid_position, tile.cell)
-			if direction == Vector3i.ZERO:
+			if direction == Direction.NONE:
+				direction = Direction.between(event.caster.grid_position, tile.cell)
+			if direction == Direction.NONE:
 				return
 			await _slide.execute(target, direction, distance, context, false)
 		TileEvent.Type.PROJECTILE_LANDED:

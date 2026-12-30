@@ -25,6 +25,13 @@ var _batch_armed: bool = false
 var _batch_opened: bool = false
 var _batch_focus = null
 
+# --- quick mode ---
+# While set, reactive beats skip their staging (no HUD fade, pan, zoom,
+# letterbox or pauses): a tile effect still plays its own visual, a standalone
+# hp change needs nothing. Each beat reads the flag when it is QUEUED, so a beat
+# that runs after quick mode ends still honours it. Used by the debug panel.
+var quick: bool = false
+
 func setup(ui: BattleUI, camera: BattleCamera, get_world_pos: Callable) -> void:
 	_ui = ui
 	_camera = camera
@@ -86,6 +93,30 @@ func end_batch() -> void:
 		_batch_opened = false
 		await end_sequence()
 
+# Puts the camera on a hit BEFORE it lands, then lands it: `action` deals the
+# damage (or healing). Damage is the one thing that shows its result the moment
+# it happens (shake, number, flash), so it can't wait for a reactive beat the
+# way a tile effect's visual does: by the time hp_changed fires it has already
+# played. EffectExecutor routes every effect hit (ticks, crashes) through here.
+#   - a sequence is already open (a cast, an opened batch) or quick mode: just
+#     deal it, the camera is where it needs to be
+#   - a lazy batch is armed but unopened (a turn end, a terrain turn): open it
+#     now, on the batch's focus; end_batch() closes it as usual
+#   - neither: frame this hit on its own (in, hit, hold, out)
+func stage(focus, action: Callable) -> void:
+	if quick or _sequence_depth > 0:
+		await action.call()
+		return
+	if _batch_armed and not _batch_opened:
+		_batch_opened = true	# claimed before the pan, so _pump won't open it twice
+		await begin_sequence(_batch_focus if _batch_focus != null else focus)
+		await action.call()
+		return
+	await begin_sequence(focus)
+	await action.call()
+	await get_tree().create_timer(DELAY_LONG).timeout
+	await end_sequence()
+
 func wait_until_idle() -> void:
 	while _pumping or not _beat_queue.is_empty():
 		await get_tree().process_frame
@@ -111,6 +142,13 @@ func _on_hp_changed(actor, amount: int, new_hp: int) -> void:
 	if not is_instance_valid(actor):
 		return
 	if actor is Unit and actor.data.is_dead:
+		return
+	if quick:
+		return	# the hit's own shake / number already show it
+	# already on camera when it landed (a cast, a staged hit, an open batch):
+	# nothing to frame. Decided now, not when the beat plays: by then that
+	# sequence may have closed, and the hit would be framed a second time
+	if _sequence_depth > 0:
 		return
 	_enqueue(func():
 		if not is_instance_valid(actor):
@@ -172,8 +210,12 @@ func _on_tile_effect_applied(target: BattleTileData, effect_id: EffectId.Id, pla
 	var effect_name = EffectId.Id.keys()[effect_id]
 	var world_pos = _get_world_pos.call(target.cell)
 	var unit_on_tile = target.unit_ref
+	var quick_at_enqueue := quick
 	_enqueue(func():
 		DebugLog.effects("tile_effect_beat: %s at %s (depth %d)" % [effect_name, target.cell, _sequence_depth])
+		if quick_at_enqueue:
+			await play_visual.call()
+			return
 		var focus = unit_on_tile if unit_on_tile != null and is_instance_valid(unit_on_tile) else world_pos
 		if _sequence_depth == 0:
 			# outside terrain turn sequence — self wrap
@@ -195,8 +237,12 @@ func _on_tile_effect_removed(target: BattleTileData, effect_id: EffectId.Id, rea
 	var effect_name = EffectId.Id.keys()[effect_id]
 	var world_pos = _get_world_pos.call(target.cell)
 	var unit_on_tile = target.unit_ref
+	var quick_at_enqueue := quick
 	_enqueue(func():
 		DebugLog.effects("tile_effect_removed_beat: %s at %s (depth %d)" % [effect_name, target.cell, _sequence_depth])
+		if quick_at_enqueue:
+			await play_visual.call()
+			return
 		var focus = unit_on_tile if unit_on_tile != null and is_instance_valid(unit_on_tile) else world_pos
 		if _sequence_depth == 0:
 			# outside terrain turn sequence — self wrap

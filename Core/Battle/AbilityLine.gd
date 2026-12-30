@@ -20,7 +20,8 @@ extends RefCounted
 # the path visual, and the AI, so all four always agree on the same tiles.
 # =============================================================================
 
-const DIRECTIONS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+# directions are Direction.Cardinal: the same values knockback, sliding and
+# effect headings use, so a line's direction passes straight through
 
 static func is_line_ability(ability: AbilityData) -> bool:
 	return ability != null and ability.range_shape == AbilityData.RangeShape.STRAIGHT
@@ -40,12 +41,16 @@ static func surface_cell(grid: BattleGrid, ground: Vector2i):
 	return null
 
 # the cells a line covers from origin in direction, in travel order
-static func cells(grid: BattleGrid, origin: Vector3i, direction: Vector2i, ability: AbilityData) -> Array[Vector3i]:
+static func cells(grid: BattleGrid, origin: Vector3i, direction: Direction.Cardinal, ability: AbilityData) -> Array[Vector3i]:
 	var result: Array[Vector3i] = []
+	if direction == Direction.NONE:
+		return result
 	var ground := footprint(origin)
+	var offset := Direction.to_vector(direction)
+	var ground_step := Vector2i(offset.x, offset.y)
 	var prev_z := _ground_z(grid, origin)
 	for step in range(1, ability.max_range + 1):
-		ground += direction
+		ground += ground_step
 		var cell = surface_cell(grid, ground)
 		if cell == null:
 			break	# off the map
@@ -56,25 +61,20 @@ static func cells(grid: BattleGrid, origin: Vector3i, direction: Vector2i, abili
 		prev_z = cell.z
 	return result
 
-# every direction's line from origin: { Vector2i direction: Array[Vector3i] },
+# every direction's line from origin: { Direction.Cardinal: Array[Vector3i] },
 # directions with no cells left out
 static func all_lines(grid: BattleGrid, origin: Vector3i, ability: AbilityData) -> Dictionary:
 	var lines := {}
-	for direction in DIRECTIONS:
+	for direction in Direction.ALL:
 		var line := cells(grid, origin, direction, ability)
 		if not line.is_empty():
 			lines[direction] = line
 	return lines
 
 # which cardinal direction a target cell lies in from origin (dominant axis of
-# the footprint delta). Vector2i.ZERO when they share a footprint.
-static func direction_to(origin: Vector3i, target: Vector3i) -> Vector2i:
-	var delta := footprint(target) - footprint(origin)
-	if delta == Vector2i.ZERO:
-		return Vector2i.ZERO
-	if absi(delta.x) >= absi(delta.y):
-		return Vector2i(signi(delta.x), 0)
-	return Vector2i(0, signi(delta.y))
+# the footprint delta). NONE when they share a footprint.
+static func direction_to(origin: Vector3i, target: Vector3i) -> Direction.Cardinal:
+	return Direction.between(origin, target)
 
 # the elevation the caster stands at: a unit on an object top is level with the
 # top, but the line starts from the ground under it

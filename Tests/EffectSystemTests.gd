@@ -13,6 +13,9 @@ func run() -> void:
 	await _test_object_effects()
 	await _test_config_driven_statuses()
 	await _test_unit_effect_countdown()
+	await _test_windy_heading()
+	await _test_magnetised_heading()
+	await _test_unit_status_visual()
 
 func _test_registry_coverage() -> void:
 	# every declared effect id must have a handler whose get_effect_id matches
@@ -245,4 +248,108 @@ func _test_unit_effect_countdown() -> void:
 	bm._grid = saved_grid
 	bm._effect_executor = saved_exec
 	unit.queue_free()
+	grid.queue_free()
+
+# WINDY takes its heading from whatever applied it (the context's direction),
+# keeps it, is redirected by a later gust, and never spreads to its neighbours
+func _test_windy_heading() -> void:
+	var grid = TestSuite.make_flat_grid(3, 3)
+	add_child(grid)
+	var executor = _make_executor(grid)
+	var center = grid.get_tile(Vector3i(1, 1, 0))
+	var gust := EffectContext.create(grid, null, executor)
+	gust.direction = Direction.NE
+	await executor.apply_effect(center, EffectId.Id.WINDY, -1, gust)
+	check_eq(center.get_effect(EffectId.Id.WINDY).direction, Direction.NE, "windy: takes its heading from the applying context")
+
+	await executor.apply_effect(center, EffectId.Id.WINDY)
+	check_eq(center.get_effect(EffectId.Id.WINDY).direction, Direction.NE, "windy: a heading-less reapplication keeps the heading")
+
+	var crosswind := EffectContext.create(grid, null, executor)
+	crosswind.direction = Direction.SE
+	await executor.apply_effect(center, EffectId.Id.WINDY, -1, crosswind)
+	check_eq(center.get_effect(EffectId.Id.WINDY).direction, Direction.SE, "windy: a new gust redirects the tile (latest wind wins)")
+
+	var still = grid.get_tile(Vector3i(0, 0, 0))
+	await executor.apply_effect(still, EffectId.Id.WINDY)
+	check_eq(still.get_effect(EffectId.Id.WINDY).direction, Direction.NONE, "windy: applied with no heading, it has none")
+
+	var spread: Array = []
+	for cell in grid.get_all_cells():
+		if cell != center.cell and cell != still.cell and grid.get_tile(cell).has_effect(EffectId.Id.WINDY):
+			spread.append(cell)
+	check(spread.is_empty(), "windy: never spreads to neighbouring tiles", "spread to " + str(spread))
+	var config: EffectConfig = EffectRegistry.get_handler(EffectId.Id.WINDY).get_effect_config()
+	check(config.propagation_style == EffectHandler.PropagationStyle.NONE and not config.spreads_on_entry
+		and not config.spreads_to_occupants and not config.spreads_to_tile_on_turn_end,
+		"windy: config has every spread switch off")
+
+	var burning_ctx := EffectContext.create(grid, null, executor)
+	burning_ctx.direction = Direction.SW
+	var wood = grid.get_tile(Vector3i(2, 2, 0))
+	wood.terrain_type = BattleTileData.TerrainType.WOOD
+	await executor.apply_effect(wood, EffectId.Id.BURNING, 3, burning_ctx)
+	check_eq(wood.get_effect(EffectId.Id.BURNING).direction, Direction.NONE, "heading: an effect with no use for one ignores it")
+	grid.queue_free()
+	executor.queue_free()
+
+# MAGNETISED takes a heading the same way WINDY does, so its tiles show the
+# drifting chevrons (in its own grey)
+func _test_magnetised_heading() -> void:
+	var grid = TestSuite.make_flat_grid(3, 3)
+	add_child(grid)
+	var executor = _make_executor(grid)
+	var tile = grid.get_tile(Vector3i(1, 1, 0))
+	var field := EffectContext.create(grid, null, executor)
+	field.direction = Direction.SW
+	await executor.apply_effect(tile, EffectId.Id.MAGNETISED, -1, field)
+	check(tile.has_effect(EffectId.Id.MAGNETISED), "magnetised: lands on a plain tile")
+	check_eq(tile.get_effect(EffectId.Id.MAGNETISED).direction, Direction.SW, "magnetised: heading comes from the context")
+	field.direction = Direction.NE
+	await executor.apply_effect(tile, EffectId.Id.MAGNETISED, -1, field)
+	check_eq(tile.get_effect(EffectId.Id.MAGNETISED).direction, Direction.NE, "magnetised: a new field redirects")
+	var other = grid.get_tile(Vector3i(0, 0, 0))
+	await executor.apply_effect(other, EffectId.Id.MAGNETISED)
+	check_eq(other.get_effect(EffectId.Id.MAGNETISED).direction, Direction.NONE, "magnetised: no heading, no arrow")
+	executor.queue_free()
+	grid.queue_free()
+
+# an effect's "<effect>_unit" visual on a unit: plays in bursts (not a constant
+# loop), ELECTRIFIED pulses the sprite blue, and removal clears both
+func _test_unit_status_visual() -> void:
+	var grid = TestSuite.make_flat_grid(3, 3)
+	add_child(grid)
+	var executor = _make_executor(grid)
+	var unit := TestSuite.try_make_unit(self, TestSuite.make_unit_data(), grid, Vector3i(1, 1, 0))
+	if unit == null:
+		skip("unit status visual", "Unit.tscn missing")
+		executor.queue_free(); grid.queue_free()
+		return
+	var mat := unit.unit_sprite.material as ShaderMaterial
+	await executor.apply_effect(unit, EffectId.Id.ELECTRIFIED)
+	var visuals := unit.status_visuals
+	var visual = visuals.animation_for(EffectId.Id.ELECTRIFIED)
+	check(visual != null and visual.is_playing(), "unit visual: ELECTRIFIED starts a burst")
+	await executor.apply_effect(unit, EffectId.Id.ELECTRIFIED)
+	check(visuals.animation_for(EffectId.Id.ELECTRIFIED) == visual and visual.get_parent().get_children().filter(func(c): return c is AnimatedSprite2D and c != unit.unit_sprite).size() == 1, "unit visual: reapplying keeps the one visual")
+	var peak := 0.0
+	var rested := false
+	var replayed := false
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 4500 and not replayed:
+		await get_tree().process_frame
+		peak = max(peak, mat.get_shader_parameter("tint_amount"))
+		if not visual.is_playing() and not visual.visible:
+			rested = true
+		elif rested and visual.is_playing():
+			replayed = true
+	check(rested, "unit visual: rests (hidden) between bursts instead of looping")
+	check(replayed, "unit visual: plays again within the 1-3 s gap")
+	check(peak > 0.1 and peak <= ActorStatusVisuals.TINT_PEAK + 0.001, "unit visual: the sprite pulses blue, softly", str(peak))
+	await executor.remove_effect(unit, EffectId.Id.ELECTRIFIED)
+	check(not visuals.is_showing(EffectId.Id.ELECTRIFIED) and (not is_instance_valid(visual) or visual.is_queued_for_deletion()), "unit visual: removal takes the visual away")
+	await get_tree().process_frame
+	check_eq(mat.get_shader_parameter("tint_amount"), 0.0, "unit visual: and the tint")
+	unit.queue_free()
+	executor.queue_free()
 	grid.queue_free()

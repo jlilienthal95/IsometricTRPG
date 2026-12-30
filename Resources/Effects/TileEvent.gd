@@ -17,9 +17,9 @@ enum Type {
 var type: Type = Type.NONE
 var caster: Unit = null		# the source actor — origin of knockback/attribution
 var force: AbilityForce.Level = AbilityForce.Level.NONE	# knockback strength of the source ability
-# explicit knockback heading (unit XY step). ZERO = derive it from caster -> tile.
+# explicit knockback heading. NONE = derive it from caster -> tile.
 # Line abilities set it so everything along the line is pushed the way the line runs.
-var direction: Vector3i = Vector3i.ZERO
+var direction: Direction.Cardinal = Direction.NONE
 
 static func create(type: Type, caster: Unit, force: AbilityForce.Level = AbilityForce.Level.NONE) -> TileEvent:
 	var event = TileEvent.new()
