@@ -39,6 +39,9 @@ enum SpeedRank { SLOW, NORMAL, FAST }
 	AbilityData.UnitAnimation.ATTACK: 0,
 	AbilityData.UnitAnimation.CAST_SPELL: 0,
 }  # frame at which the caster spawns the effect
+# for an animation that fires more than once: the earlier release frames. Each
+# spawns a visual-only copy of the effect; the impact frame above still strikes
+@export var caster_volley_frames: Dictionary[AbilityData.UnitAnimation, PackedInt32Array] = {}
 
 # --- stat modifiers applied to unit base stats (multipliers) ---
 @export var hp_modifier: float = 1.0

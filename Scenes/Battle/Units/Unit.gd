@@ -26,6 +26,7 @@ signal ability_consumed
 const WATER_SHADER = preload("res://Assets/Shaders/Unit_Water.gdshader")
 
 var _default_material: Material = null
+var _under_water := false	# passing beneath a water tile one elevation up
 
 # how its status effects look (bursts of each effect's animation, colour pulses)
 var status_visuals: ActorStatusVisuals = null
@@ -38,6 +39,7 @@ var status_visuals: ActorStatusVisuals = null
 func _ready() -> void:
 	unit_sprite.material = unit_sprite.material.duplicate()
 	_default_material = unit_sprite.material
+	setup_lighting(unit_sprite)
 	status_visuals = ActorStatusVisuals.new(unit_visual_root, unit_sprite)
 	add_child(status_visuals)
 	if data != null and is_alive():
@@ -180,8 +182,10 @@ func play_hit() -> void:
 	await unit_sprite.animation_finished
 	play_idle()
 
+# leans back from the attacker, whom the unit has turned to face
 func play_missed() -> void:
-	unit_animation_player.play("missed")
+	var facing_left := unit_visual_root.scale.x < 0
+	unit_animation_player.play("missed_face_left" if facing_left else "missed")
 	await unit_animation_player.animation_finished
 	play_idle()
 
@@ -195,19 +199,22 @@ func play_recover() -> void:
 	unit_sprite.play_backwards("death")
 	await unit_sprite.animation_finished
 
+var _flash_tween: Tween = null
+
 func _play_hit_feedback() -> void:
 	gff_player.play("flash_and_particles")
 	_flash_red()
 
+# restarts on every hit, so blows landing close together each show
 func _flash_red() -> void:
 	if unit_sprite.material == null:
 		return
-	var tween = create_tween()
-	tween.tween_method(func(v): unit_sprite.material.set_shader_parameter("flash_amount", v), 0.0, 1.0, 0.05)
-	await tween.finished
-	tween = create_tween()
-	tween.tween_method(func(v): unit_sprite.material.set_shader_parameter("flash_amount", v), 1.0, 0.0, 0.15)
-	await tween.finished
+	if _flash_tween != null:
+		_flash_tween.kill()
+	var set_flash := func(v: float): unit_sprite.material.set_shader_parameter("flash_amount", v)
+	_flash_tween = create_tween()
+	_flash_tween.tween_method(set_flash, 0.0, 1.0, 0.05)
+	_flash_tween.tween_method(set_flash, 1.0, 0.0, 0.15)
 
 # status-effect visuals: the look lives in ActorStatusVisuals
 func play_effect_apply_animation(effect_id: EffectId.Id) -> void:
@@ -246,12 +253,13 @@ func on_terrain_changed(terrain_type: int) -> void:
 		_remove_water_effect()
 
 func _apply_water_effect() -> void:
-	unit_shadow.visible = false
+	_under_water = true
+	_on_footing_changed()
 
 func _remove_water_effect() -> void:
-	unit_shadow.visible = true
+	_under_water = false
+	_on_footing_changed()
 
-func set_effect_alpha(alpha: float) -> void:
-	var tween = create_tween()
-	tween.tween_property(unit_visual_root, "modulate:a", alpha, 0.2)
-	await tween.finished
+# no shadow beneath water, whether passing under it or wading in it
+func _on_footing_changed() -> void:
+	unit_shadow.visible = not _under_water and wade_depth <= 0.0

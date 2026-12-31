@@ -59,6 +59,7 @@ const DEFAULT_DURATION: Dictionary = {
 	ID.REDHOT: 2,
 	ID.SOAKED: 2,
 	ID.SLIPPERY: -1,
+	ID.WINDY: 4,
 	# statuses / buffs / debuffs (unit effects; see each handler's config)
 	ID.FEATHER: 2,
 	ID.STAGGERED: 1,

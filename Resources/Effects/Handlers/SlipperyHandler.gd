@@ -10,7 +10,7 @@ extends EffectHandler
 
 const EFFECT = EffectId.Id.SLIPPERY
 # TODO: damage scaling
-const CRASH_DAMAGE: int = 5
+const CRASH_MULTIPLIER: float = 1.0
 
 # the configured slide, built once and reused for every trigger
 var _slide: ForcedMovement = _build_slide()
@@ -21,12 +21,16 @@ func _build_slide() -> ForcedMovement:
 	# suppress the ice effects so the slide doesn't re-trigger itself tile by tile
 	# (.assign() populates the typed array reliably — see WindyHandler note)
 	force.suppressed_effects.assign([EFFECT, EffectId.Id.FROZEN])
-	force.crash_damage = CRASH_DAMAGE
+	force.crash_multiplier = CRASH_MULTIPLIER
 	force.continues_past = _continues_past
 	force.configure_sequence = MovementEasing.slip	# pick the slide feel by name
 	force.on_downed = _play_downed
 	force.on_rise = _play_rise
 	return force
+
+# the slide ice gives, for predicting it
+func force() -> ForcedMovement:
+	return _slide
 
 func get_effect_config() -> EffectConfig:
 	var config = EffectConfig.new()

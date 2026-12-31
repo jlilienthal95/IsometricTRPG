@@ -11,6 +11,7 @@ enum BattleState {
 	RESOLVING,			# action is executing, no input accepted
 	TERRAIN_TURN,		# resolving all round-based terrain effects and visuals
 	BATTLE_END,			# battle is over, win or lose
+	DIRECTION_SELECT,	# column abilities: tile chosen, now picking the direction
 }
 
 enum BattleWinCondition {
@@ -25,12 +26,20 @@ signal state_changed(new_state: BattleState)
 signal active_unit_changed(unit: Unit)
 signal unit_moved(unit: Unit, to_cell: Vector3i)
 signal ability_selected(unit: Unit, ability: AbilityData)
-signal unit_executed_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, camera: BattleCamera)
+signal unit_executed_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, camera: BattleCamera, direction: Direction.Cardinal)
 signal turn_ended(unit: Unit)
 
 signal battle_ended(isWin: bool)
 
 var current_state: BattleState = BattleState.SETUP
+enum Outcome { UNDECIDED, WON, LOST }
+var battle_over: bool = false
+# a death may have decided the battle. It's judged once the turn has played out,
+# so a turn that takes the last enemy and then the last player unit is a loss
+var _outcome_pending: bool = false
+
+func _ready() -> void:
+	BattleEvents.actor_died.connect(func(_actor): _outcome_pending = true)
 var active_unit: BattleActor = null
 var player_units: Array[BattleActor] = []
 var enemy_units: Array[BattleActor] = []
@@ -52,6 +61,7 @@ var _unit_mover: UnitMover = null
 var _unit_ability_executor: UnitAbilityExecutor = null
 var _effect_executor: EffectExecutor = null
 var _current_ability: AbilityData = null
+var target_origin: Vector3i = Vector3i.ZERO	# the tile chosen in step one of a column cast
 var _turn_queue: TurnQueue = null
 var _input_handler: InputHandler = null
 
@@ -74,10 +84,12 @@ func setup(grid: BattleGrid, camera: BattleCamera, cinematic_director: Cinematic
 	
 	#TODO: fetch this information from battle instance .tres file on setup
 	current_win_condition = BattleWinCondition.DEFEAT_ALL
+	battle_over = false
+	_outcome_pending = false
 
 # clears all battle state — call when leaving a battle scene
 func reset() -> void:
-	current_state = BattleState.SETUP
+	current_state = BattleState.SETUP	# battle_over stays set until the next battle
 	active_unit = null
 	player_units.clear()
 	enemy_units.clear()
@@ -86,6 +98,7 @@ func reset() -> void:
 
 # begins the battle with the given player and enemy unit arrays
 func start_battle(p_units: Array[BattleActor], e_units: Array[BattleActor]) -> void:
+	battle_over = false
 	player_units = p_units
 	enemy_units = e_units
 	DebugLog.battle_state("battle starting — first turn queued")
@@ -101,6 +114,10 @@ func _simulate_cell_hover(cell: Vector3i) -> void:
 
 # transitions to a new state and notifies all listeners
 func change_state(new_state: BattleState) -> void:
+	# once decided, nothing moves the battle on: whatever was mid-resolve (a
+	# cast, an AI's turn) still finishes and would otherwise ask for more
+	if battle_over and new_state != BattleState.BATTLE_END:
+		return
 	current_state = new_state
 	state_changed.emit(new_state)
 	DebugLog.battle_state("state -> %s" % BattleState.keys()[new_state])
@@ -168,6 +185,7 @@ func select_ability(ability: AbilityData) -> void:
 func cancel_action() -> void:
 	if current_state != BattleState.MOVE_SELECT and \
 	   current_state != BattleState.TARGET_SELECT and \
+	   current_state != BattleState.DIRECTION_SELECT and \
 	   current_state != BattleState.EQUIPMENT_SELECT and \
 	   current_state != BattleState.ABILITIES_SELECT and \
 	   current_state != BattleState.JOB_ABILITIES_SELECT:
@@ -175,6 +193,8 @@ func cancel_action() -> void:
 		return
 	if current_state == BattleState.JOB_ABILITIES_SELECT:
 		change_state(BattleState.ABILITIES_SELECT)
+	elif current_state == BattleState.DIRECTION_SELECT:
+		change_state(BattleState.TARGET_SELECT)
 	else:
 		change_state(BattleState.ACTION_SELECT)
 
@@ -199,13 +219,32 @@ func confirm_target(target_cell: Vector3i) -> void:
 	if not active_unit.can_act():
 		push_error("confirm_target called when active_unit cannot act")
 		return
+	# a column ability only picks its tile here: nothing is spent until the direction is
+	if AbilityLine.is_column_ability(_current_ability):
+		target_origin = target_cell
+		change_state(BattleState.DIRECTION_SELECT)
+		return
 	# TODO: display target unit's info, expected damage, elemental effects, and hit chance
-	unit_executed_ability.emit(active_unit, target_cell, _current_ability, _camera)
+	await _execute_ability(target_cell, Direction.NONE)
+
+# step two of a column cast: blow along the chosen tile's column
+func confirm_direction(direction: Direction.Cardinal) -> void:
+	if current_state != BattleState.DIRECTION_SELECT:
+		_state_error("confirm_direction", BattleState.DIRECTION_SELECT)
+		return
+	if direction == Direction.NONE or not active_unit.can_act():
+		return
+	await _execute_ability(target_origin, direction)
+
+func _execute_ability(target_cell: Vector3i, direction: Direction.Cardinal) -> void:
+	unit_executed_ability.emit(active_unit, target_cell, _current_ability, _camera, direction)
 	active_unit.consume_ability()
 	await _enter_resolving(_unit_ability_executor.ability_complete, BattleState.ACTION_SELECT)
 
 # ends the active unit's turn and advances to the next
 func end_turn() -> void:
+	if battle_over:
+		return
 	#if current_state != BattleState.ACTION_SELECT or current_state != BattleState.TERRAIN_TURN:
 		#return
 	#if active_unit == null:
@@ -219,6 +258,10 @@ func end_turn() -> void:
 		await _process_unit_turn_end_effects(active_unit)
 		await _cinematic_director.wait_until_idle()
 		await _cinematic_director.end_batch()
+	await _settle_wind()	# turn-end damage or a terrain tick may have freed a tile
+	resolve_outcome()
+	if battle_over:
+		return
 	active_unit = null
 	turn_ended.emit()
 	#await get_tree().create_timer(Constants.FADE_OUT_TIMER).timeout
@@ -232,9 +275,25 @@ func end_turn() -> void:
 func _enter_resolving(completion_signal: Signal, next_state: BattleState) -> void:
 	change_state(BattleState.RESOLVING)
 	await completion_signal
-	_check_for_battle_end()
+	await _settle_wind()
+	# reaching a tile is decided the moment a move lands; deaths wait for the turn
+	if current_win_condition == BattleWinCondition.REACH_LOCATION:
+		_check_for_battle_end()
 	await get_tree().create_timer(1.0).timeout
+	# won or lost: there's nothing left to do with this turn, so it ends here
+	# (its turn-end effects still count before the result is called)
+	if not battle_over and _outcome_pending and _outcome() != Outcome.UNDECIDED:
+		await end_turn()
+		return
 	change_state(next_state)
+
+# whatever just happened may have opened the way for someone held in the wind
+func _settle_wind() -> void:
+	if not is_instance_valid(_effect_executor) or not _effect_executor.has_unsettled_wind():
+		return
+	if current_state != BattleState.RESOLVING:
+		change_state(BattleState.RESOLVING)	# no orders while they're moving
+	await _effect_executor.settle_wind()
 
 # runs each of the unit's effects for its turn end, then counts them down: an
 # effect lasting N rounds acts at N of the unit's own turn ends, then expires.
@@ -261,30 +320,40 @@ func _count_down_unit_effect(unit: Unit, instance: EffectInstance, handler: Effe
 	if instance.rounds_remaining <= 0:
 		await _effect_executor.remove_effect(unit, instance.effect_id, EffectExecutor.RemovalReason.EXPIRED)
 
+# judges the battle if anything since the last look could have decided it. Call
+# when a turn is over (surviving enough rounds isn't announced by a death)
+func resolve_outcome() -> void:
+	if battle_over or not (_outcome_pending or current_win_condition == BattleWinCondition.SURVIVE):
+		return
+	_outcome_pending = false
+	_check_for_battle_end()
+
 func _check_for_battle_end() -> void:
-	#check loss conditions
-	if not _turn_queue.get_all_living_players().is_empty():
-		#check win condition and match to appropriete conditional check
-		match current_win_condition:
-			BattleWinCondition.DEFEAT_ALL:
-				if not _turn_queue.get_all_living_enemies().is_empty():
-					return
-			BattleWinCondition.DEFEAT_ONE:
-				if _turn_queue.get_all_living_enemies().has(defeat_target):
-					return
-			BattleWinCondition.PROTECT_ONE:
-				if _turn_queue.get_all_living_units().has(protect_target):
-					return
-			BattleWinCondition.REACH_LOCATION:
-				if not player_units.has(reach_tile.unit_ref):
-					return
-			BattleWinCondition.SURVIVE:
-				if current_round < survive_rounds:
-					return
-		emit_signal("battle_ended", true)
-	else:
-		emit_signal("battle_ended", false)
+	var outcome := _outcome()
+	if outcome == Outcome.UNDECIDED:
+		return
+	emit_signal("battle_ended", outcome == Outcome.WON)
+	battle_over = true
 	change_state(BattleState.BATTLE_END)
+
+# how the battle stands right now. Losing every player unit comes first, so a
+# double wipe is a loss
+func _outcome() -> Outcome:
+	if _turn_queue.get_all_living_players().is_empty():
+		return Outcome.LOST
+	var won := false
+	match current_win_condition:
+		BattleWinCondition.DEFEAT_ALL:
+			won = _turn_queue.get_all_living_enemies().is_empty()
+		BattleWinCondition.DEFEAT_ONE:
+			won = not _turn_queue.get_all_living_enemies().has(defeat_target)
+		BattleWinCondition.PROTECT_ONE:
+			won = not _turn_queue.get_all_living_units().has(protect_target)
+		BattleWinCondition.REACH_LOCATION:
+			won = player_units.has(reach_tile.unit_ref)
+		BattleWinCondition.SURVIVE:
+			won = current_round >= survive_rounds
+	return Outcome.WON if won else Outcome.UNDECIDED
 
 # emits a push_error with context about which state was expected vs actual
 func _state_error(func_name: String, expected: BattleState) -> void:

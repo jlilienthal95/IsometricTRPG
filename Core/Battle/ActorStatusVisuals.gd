@@ -8,7 +8,8 @@ extends Node
 # when an effect lands (show_effect) and when it goes (hide_effect); everything
 # else is decided here:
 #   - the effect's "<effect>_unit" animation (from its EffectSceneRegistry
-#     scene), stood upright over the actor's sprite and played in BURSTS: once
+#     scene), stood upright on the actor's sprite and looping for as long as
+#     the effect lasts. Those listed in BURSTING instead play in bursts: once
 #     through, hidden for BURST_INTERVAL seconds (random in the range), again
 #   - a soft colour wash on the sprite for effects listed in TINTS, pulsing for
 #     as long as the effect lasts (the sprite shader's tint_amount / tint_color)
@@ -17,6 +18,7 @@ extends Node
 # it was given.
 # =============================================================================
 
+const BURSTING: Array[EffectId.Id] = [EffectId.Id.ELECTRIFIED]
 const BURST_INTERVAL := Vector2(1.0, 3.0)	# seconds of rest between bursts
 const TINTS := {
 	EffectId.Id.ELECTRIFIED: Color(0.45, 0.72, 1.0),
@@ -24,6 +26,11 @@ const TINTS := {
 const TINT_PEAK := 0.28			# strongest wash at the top of a pulse (shader tint_amount)
 const TINT_PULSE_SECONDS := 1.6	# one full fade up and back down
 const FADE_SECONDS := 0.2		# an animation fading in as the effect lands, out as it goes
+# where an effect's animation sits when the default (mid-body, over the sprite)
+# is wrong for it. Smoke rises from behind the shoulders
+const PLACEMENT := {
+	EffectId.Id.BURNING: { "height": Constants.TILE_ORIGIN_OFFSET + 10, "z": -1 },
+}
 
 var _visual_root: Node2D = null		# the animations are added here (flips with the actor)
 var _sprite: CanvasItem = null		# the sprite whose shader takes the tint
@@ -94,12 +101,14 @@ func _spawn_animation(effect_id: EffectId.Id) -> AnimatedSprite2D:
 	# lie along the tile; on an actor the animation stands as drawn
 	visual.rotation = 0.0
 	visual.global_position = _visual_root.get_parent().global_position
-	visual.global_position.y -= Constants.UNIT_EFFECT_OFFSET
+	var placement: Dictionary = PLACEMENT.get(effect_id, { "height": Constants.UNIT_EFFECT_OFFSET, "z": 1 })
+	visual.global_position.y -= placement["height"]
 	visual.z_as_relative = true
-	visual.z_index = 1	# over the sprite (a sibling at 0) so it reads clearly
-	# one pass per burst: stop at the end of the loop, hide, wait, play again
-	visual.animation_looped.connect(func(): _rest(visual))
-	visual.animation_finished.connect(func(): _rest(visual))
+	visual.z_index = placement["z"]	# relative to the sprite, a sibling at 0
+	if BURSTING.has(effect_id):
+		# one pass per burst: stop at the end of the loop, hide, wait, play again
+		visual.animation_looped.connect(func(): _rest(visual))
+		visual.animation_finished.connect(func(): _rest(visual))
 	visual.play(anim)
 	return visual
 

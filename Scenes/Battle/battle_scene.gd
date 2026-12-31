@@ -54,6 +54,13 @@ var _last_move_preview_cell: Vector3i = Vector3i(999, 999, 999)
 # owns all cinematic presentation, reacting to BattleEvents
 var _cinematic_director: CinematicDirector = null
 
+# column casts (DIRECTION_SELECT only): the four squares beside the chosen tile,
+# keyed by the 2D cell that picks each, what's drawn for each (to restyle on
+# hover), and the arrow previewing the hovered direction on the chosen tile
+var _direction_markers: Dictionary = {}		# Vector2i -> Direction.Cardinal
+var _marker_visuals: Dictionary = {}		# Direction.Cardinal -> { square, arrow, cell }
+var _preview_arrow: Node2D = null
+
 # =============================================================================
 # SETUP
 # =============================================================================
@@ -71,7 +78,7 @@ func _ready() -> void:
 func _build_grid() -> void:
 	for layer in _terrain_layers.get_children():
 		var elevation := _layer_elevation(layer)
-		if elevation < 0:
+		if elevation < 0 or not layer.visible:	# a hidden layer isn't part of the map
 			continue
 		var z_offset = layer.get_meta("z_offset", 0)
 		layer.z_index = DepthOrder.terrain_z(elevation, z_offset)
@@ -96,7 +103,7 @@ func _layer_elevation(layer: Node) -> int:
 # wires up all system references and signal connections
 func _setup_systems() -> void:
 	# input
-	_input_handler.setup(_terrain_layers.get_node("Elevation0"))
+	_input_handler.setup(_terrain_layers.get_node("Elevation0"), _battle_grid)
 	_input_handler.cell_selected.connect(_on_cell_selected)
 	_input_handler.cell_hovered.connect(_on_cell_hovered)
 	_input_handler.cell_cancelled.connect(_on_cell_cancelled)
@@ -146,7 +153,7 @@ func _setup_systems() -> void:
 	_effect_executor.setup(_battle_grid, _unit_mover, _battle_camera, _tile_visual_manager, _cinematic_director)
 	
 	# unit mover
-	_unit_mover.setup(_battle_grid, _effect_executor, grid_to_world, _battle_camera)
+	_unit_mover.setup(_battle_grid, _effect_executor, stand_position, _battle_camera)
 
 	_battle_grid.tile_occupancy_changed.connect(func(tile, _actor, entered):
 		_tile_visual_manager.refresh(tile)
@@ -175,6 +182,7 @@ func _setup_systems() -> void:
 func _spawn_actors() -> void:
 	var player_units: Array[BattleActor] = []
 	var enemy_units: Array[BattleActor] = []
+	var neutral_units: Array[BattleActor] = []
 
 	for marker in get_tree().get_nodes_in_group("actor_markers"):
 		if not marker is ActorMarker:
@@ -207,7 +215,7 @@ func _spawn_actors() -> void:
 			if unit == null:
 				push_error("battle_scene: _spawn_unit returned null for '%s'" % unit_data.name)
 				continue
-			_register_by_affiliation(unit, unit_data.type, player_units, enemy_units)
+			_register_by_affiliation(unit, unit_data.type, player_units, enemy_units, neutral_units)
 
 		elif marker.actor_data is BattleObjectData:
 			var object_data: BattleObjectData = marker.actor_data.duplicate_for_instance()
@@ -221,23 +229,21 @@ func _spawn_actors() -> void:
 		else:
 			push_warning("battle_scene: ActorMarker '%s' has unrecognized actor_data type" % marker.name)
 
-	_turn_queue.setup(player_units, enemy_units)
+	_turn_queue.setup(player_units, enemy_units, neutral_units)
 	#TODO: Uncomment this before release/export
 	#await _battle_ui.on_battle_start()
 	BattleManager.call_deferred("start_battle", player_units, enemy_units)
 
 # sorts a newly spawned unit into the correct turn-queue array based on its
-# authored affiliation. Neutral units join neither queue and never take a turn,
-# which is intentional (a NEUTRAL unit is not a lesser "not player" default —
-# it's a distinct, deliberate third state — see BattleActorData.Type).
-func _register_by_affiliation(unit: Unit, type: BattleActorData.Type, player_units: Array[BattleActor], enemy_units: Array[BattleActor]) -> void:
+# authored affiliation
+func _register_by_affiliation(unit: Unit, type: BattleActorData.Type, player_units: Array[BattleActor], enemy_units: Array[BattleActor], neutral_units: Array[BattleActor]) -> void:
 	match type:
 		BattleActorData.Type.PLAYER:
 			player_units.append(unit)
 		BattleActorData.Type.ENEMY:
 			enemy_units.append(unit)
 		BattleActorData.Type.NEUTRAL:
-			pass  # neutral units are on the grid but don't take turns
+			neutral_units.append(unit)
 
 # instantiates a Unit scene, resolves its stats, and places it on the grid
 # uses unit_data.get_scene() (unit override -> job scene -> generic Unit.tscn)
@@ -247,7 +253,7 @@ func _spawn_unit(cell: Vector3i, unit_data: UnitData) -> BattleActor:
 	var unit_scene: PackedScene = unit_data.get_scene()
 	var unit: Unit = unit_scene.instantiate()
 	unit_data.resolve()
-	unit.global_position = grid_to_world(cell)
+	unit.global_position = stand_position(cell)
 	add_child(unit)
 	unit.setup(unit_data, cell)
 	_battle_grid.place_unit(unit, cell)
@@ -257,7 +263,7 @@ func _spawn_unit(cell: Vector3i, unit_data: UnitData) -> BattleActor:
 # instantiates a BattleObject and places it on the grid — mirror of _spawn_unit
 func _spawn_object(cell: Vector3i, object_data: BattleObjectData, scene: PackedScene) -> BattleObject:
 	var object: BattleObject = scene.instantiate()
-	var visual_pos := grid_to_world(Vector3i(cell.x, cell.y, cell.z))
+	var visual_pos := stand_position(cell)
 	object.global_position = visual_pos
 	add_child(object)
 	object.setup(object_data, cell, _battle_grid)
@@ -334,8 +340,16 @@ func grid_to_world(cell: Vector3i) -> Vector2:
 		return Vector2.ZERO
 	var local_pos = layer.map_to_local(Vector2i(cell.x, cell.y))
 	var world_pos = layer.to_global(local_pos)
-	world_pos.y -= Constants.TILE_ORIGIN_OFFSET
+	world_pos.y += tile.surface_drop - Constants.TILE_ORIGIN_OFFSET
 	return world_pos
+
+# where an actor on this cell is drawn: the surface, or below it when wading.
+# grid_to_world is the surface itself (highlights, cursor, tile effects)
+func stand_position(cell: Vector3i) -> Vector2:
+	var tile := _battle_grid.get_tile(cell)
+	if tile == null:
+		return Vector2.ZERO
+	return grid_to_world(cell) + Vector2(0, tile.stand_drop() - tile.surface_drop)
 
 # converts a world position (Vector2) to a grid cell (Vector3i) at the given elevation
 # exact inverse of grid_to_world. Pure conversion: it does not check that a tile
@@ -350,9 +364,16 @@ func world_to_grid(world_pos: Vector2, elevation: int) -> Vector3i:
 	if layer == null:
 		push_error("battle_scene: world_to_grid called with no terrain layers built")
 		return Vector3i(0, 0, elevation)
-	world_pos.y += Constants.TILE_ORIGIN_OFFSET
-	var cell_2d := layer.local_to_map(layer.to_local(world_pos))
-	return Vector3i(cell_2d.x, cell_2d.y, elevation)
+	var cell_2d := layer.local_to_map(layer.to_local(world_pos + Vector2(0, Constants.TILE_ORIGIN_OFFSET)))
+	var cell := Vector3i(cell_2d.x, cell_2d.y, elevation)
+	# a point on a half-step surface: take it if its centre is the nearer one
+	var low_2d := layer.local_to_map(layer.to_local(world_pos + Vector2(0, Constants.TILE_ORIGIN_OFFSET - Constants.HALF_STEP_PX)))
+	var low := Vector3i(low_2d.x, low_2d.y, elevation)
+	var sunk := _battle_grid.get_tile(low)
+	if sunk != null and sunk.surface_drop > 0 \
+			and world_pos.distance_to(grid_to_world(low)) < world_pos.distance_to(grid_to_world(cell)):
+		return low
+	return cell
 
 # finds the first valid reachable Vector3i cell matching the clicked Vector2i position
 # returns null if no valid cell is found — always reads from _turn_context, so the check
@@ -379,6 +400,12 @@ func _find_reachable_cell(cell: Vector2i):
 func _on_cell_hovered(cell: Vector2i) -> void:
 	if _battle_grid == null:
 		return
+	# the direction preview follows the mouse itself, not the cursor: squares past
+	# the map edge have no tile for the cursor to move to
+	if BattleManager.current_state == BattleManager.BattleState.DIRECTION_SELECT:
+		_preview_direction(_direction_at(cell))
+		if _direction_markers.has(cell) and _battle_grid.get_tile_at_highest_elevation(cell) == null:
+			return
 	var tile = _battle_grid.get_tile_at_highest_elevation(cell)
 	if tile == null:
 		if _cursor.is_visible and not _cursor.get_is_frozen():
@@ -450,6 +477,10 @@ func _on_cell_selected(cell: Vector2i) -> void:
 			var target = _find_reachable_cell(cell)
 			if target != null:
 				await BattleManager.confirm_target(target)
+		BattleManager.BattleState.DIRECTION_SELECT:
+			var direction := _direction_at(cell)
+			if direction != Direction.NONE:
+				await BattleManager.confirm_direction(direction)
 		_:
 			var tile: BattleTileData = _battle_grid.get_tile_at_highest_elevation(cell)
 			if tile == null:
@@ -482,6 +513,90 @@ func _on_waypoint_placed(cell: Vector2i) -> void:
 		# detour is reflected immediately, without waiting for the next mouse move
 		_update_move_preview(_last_move_preview_cell)
 
+# =============================================================================
+# COLUMN DIRECTION PICK
+# =============================================================================
+
+# which way a click at this 2D cell would blow: a direction square first, else
+# the tile there, if it's in line with the chosen one
+func _direction_at(cell: Vector2i) -> Direction.Cardinal:
+	if _direction_markers.has(cell):
+		return _direction_markers[cell]
+	var tile = _battle_grid.get_tile_at_highest_elevation(cell)
+	if tile == null:
+		return Direction.NONE
+	return AbilityLine.pick_direction(BattleManager.target_origin, Vector3i(cell.x, cell.y, tile.elevation))
+
+# highlights the whole column and points an arrow the hovered way
+func _preview_direction(direction: Direction.Cardinal) -> void:
+	_clear_preview_arrow()
+	_style_direction_markers(direction)
+	if direction == Direction.NONE:
+		_highlight_manager.clear_move_path()
+		return
+	var origin := BattleManager.target_origin
+	_highlight_manager.show_affected_cells(AbilityLine.column(_battle_grid, origin, direction), grid_to_world)
+	_preview_arrow = _make_arrow(Vector2i(origin.x, origin.y), origin.z, direction, _tile_visual_manager.get_effect_color(EffectId.Id.WINDY))
+
+# With a direction hovered, its square stays orange; the opposite one is part of
+# the same column, so its arrow turns to blow that way too; the two sides are
+# greyed out. With none hovered, all four are orange and point outward.
+func _style_direction_markers(selected: Direction.Cardinal) -> void:
+	for side in _marker_visuals:
+		var visual: Dictionary = _marker_visuals[side]
+		var opposite: bool = selected != Direction.NONE and side == Direction.opposite(selected)
+		var dimmed: bool = selected != Direction.NONE and side != selected and not opposite
+		_highlight_manager.set_direction_square_dimmed(visual["square"], dimmed)
+		var heading: Direction.Cardinal = selected if opposite else side
+		if visual["heading"] != heading:
+			visual["arrow"].queue_free()
+			visual["arrow"] = _make_arrow(Vector2i(visual["cell"].x, visual["cell"].y), visual["cell"].z, heading, Color.WHITE)
+			visual["heading"] = heading
+		visual["arrow"].modulate.a = EffectVisualStyle.ARROW_DIMMED_OPACITY if dimmed else EffectVisualStyle.ARROW_OPACITY
+
+# an orange square and an outward arrow on each side of the chosen tile
+func _show_direction_markers() -> void:
+	var markers := AbilityLine.direction_markers(_battle_grid, BattleManager.target_origin)
+	for cell in markers:
+		var cell_2d := Vector2i(cell.x, cell.y)
+		_direction_markers[cell_2d] = markers[cell]
+		var layer := _layer_for(cell.z)
+		var world := layer.to_global(layer.map_to_local(cell_2d)) - Vector2(0, Constants.TILE_ORIGIN_OFFSET)
+		_marker_visuals[markers[cell]] = {
+			"cell": cell,
+			"heading": markers[cell],
+			"square": _highlight_manager.show_direction_square(cell, world),
+			"arrow": _make_arrow(cell_2d, cell.z, markers[cell], Color.WHITE),
+		}
+
+func _layer_for(elevation: int) -> TileMapLayer:
+	var layer: TileMapLayer = _battle_grid.get_layer(elevation)
+	return layer if layer != null else _battle_grid.get_reference_layer()
+
+# works for cells with no tile: only the layer's cell-to-world mapping is used
+func _make_arrow(cell_2d: Vector2i, elevation: int, direction: Direction.Cardinal, color: Color) -> Node2D:
+	var layer := _layer_for(elevation)
+	var arrow := DirectionArrow.new()
+	arrow.setup(direction, color)
+	add_child(arrow)
+	var offset := Vector2(0, TileVisualManager.LIGHT_Y_OFFSET - Constants.TILE_ORIGIN_OFFSET / 2.0)
+	arrow.global_position = (layer.to_global(layer.map_to_local(cell_2d)) + offset).round()
+	arrow.z_index = DepthOrder.floating_z(_battle_grid, Vector3i(cell_2d.x, cell_2d.y, elevation))
+	return arrow
+
+func _clear_preview_arrow() -> void:
+	if _preview_arrow != null:
+		_preview_arrow.queue_free()
+		_preview_arrow = null
+
+func _clear_direction_select() -> void:
+	_clear_preview_arrow()
+	for visual in _marker_visuals.values():
+		visual["arrow"].queue_free()
+	_marker_visuals.clear()
+	_direction_markers = {}
+	_highlight_manager.clear_direction_squares()
+
 # cancels the current sub-selection and returns to ACTION_SELECT
 func _on_cell_cancelled() -> void:
 	# in move selection, cancel first peels back the most recent waypoint (undo)
@@ -511,10 +626,16 @@ func _on_cell_cancelled() -> void:
 
 # responds to battle state changes by updating highlights and clearing stale query data
 func _on_battle_state_changed(new_state: BattleManager.BattleState) -> void:
+	_clear_direction_select()
 	match new_state:
+		BattleManager.BattleState.DIRECTION_SELECT:
+			_highlight_manager.clear()
+			_highlight_manager.show_move_range({ BattleManager.target_origin: true }, grid_to_world)
+			_show_direction_markers()
 		BattleManager.BattleState.MOVE_SELECT:
-			# move range was already computed atomically in _turn_context when the unit
-			# became active — just display it, never recompute against a separate variable
+			# the board may have shifted since this turn began (a shove, a gust)
+			_turn_context.refresh_move_range(_pathfinder)
+			# the range lives in _turn_context only — display that, never a separate copy
 			_highlight_manager.show_move_range(_turn_context.reachable_move_cells, grid_to_world)
 			# arm the route planner for this move; waypoints start empty (fast/default
 			# path is the plain shortest route until the player shift-clicks detours)
@@ -522,7 +643,11 @@ func _on_battle_state_changed(new_state: BattleManager.BattleState) -> void:
 			_last_move_preview_cell = Vector3i(999, 999, 999)
 			await get_tree().create_timer(1).timeout
 		BattleManager.BattleState.ACTION_SELECT:
+			# the active unit died mid-turn: its turn is over
 			if not BattleManager.active_unit.is_alive():
+				BattleManager.resolve_outcome()
+				if BattleManager.battle_over:
+					return
 				_turn_queue.start_next_turn()
 			_move_planner.clear()
 			_highlight_manager.clear()
@@ -531,6 +656,7 @@ func _on_battle_state_changed(new_state: BattleManager.BattleState) -> void:
 		BattleManager.BattleState.ABILITIES_SELECT:
 			pass
 		BattleManager.BattleState.TARGET_SELECT:
+			_highlight_manager.clear_move_path()	# a direction preview, after cancel
 			_highlight_manager.show_move_range(_turn_context.reachable_target_cells, grid_to_world)
 			# the cursor may already sit on a line: preview it without waiting for a move
 			_update_target_preview(_cursor.cell)
@@ -604,8 +730,8 @@ func _on_unit_moved(unit: Unit, to_cell: Vector3i) -> void:
 
 # kicks off ability execution via UnitAbilityExecutor.
 # NOTE: no consume_ability here — see note on _on_unit_moved.
-func _on_unit_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, camera: BattleCamera) -> void:
-	_unit_ability_executor.execute_ability(caster, target_cell, ability, camera, _action_resolver, _effect_executor)
+func _on_unit_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, camera: BattleCamera, direction: Direction.Cardinal) -> void:
+	_unit_ability_executor.execute_ability(caster, target_cell, ability, camera, _action_resolver, _effect_executor, direction)
 
 # =============================================================================
 # DEBUG

@@ -119,6 +119,20 @@ func _test_arrow_art() -> void:
 			var moved: Vector2 = m["start"] + drift._heading_px * m["speed"] * 0.5 - starts[i]
 			along = along and moved.normalized().is_equal_approx(screen)
 		check(along and Vector2(drift._step).normalized().is_equal_approx(screen), "wind motes: %s drift along the heading" % dir_name)
+		# strays start out with the wind, then leave its path or come to ground
+		var leaves := true
+		for settles in [true, false]:
+			var s: Dictionary = drift._spawn_stray()
+			s["settles"] = settles
+			var end: float = s["leave"] + WindDrift.SETTLE_SECONDS
+			var carried: Vector2 = drift._stray_position(s, s["leave"]) - drift._stray_position(s, 0.0)
+			leaves = leaves and carried.dot(drift._heading_px) > 0.0
+			if settles:
+				leaves = leaves and drift._stray_position(s, end).is_equal_approx(drift._stray_position(s, end + 1.0))
+			else:
+				var off: Vector2 = drift._stray_position(s, end + 1.0) - drift._stray_position(s, s["leave"])
+				leaves = leaves and off.dot(drift._across) * s["side"] > 10.0
+		check(leaves, "wind strays: %s ride the wind, then settle or veer off" % dir_name)
 		drift.free()
 
 # a unit faces the screen side of its heading, read on the ground (the old

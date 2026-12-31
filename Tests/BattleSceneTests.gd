@@ -34,6 +34,12 @@ func run() -> void:
 	_scene = load(BATTLE_SCENE).instantiate()
 	add_child(_scene)
 	_executor = _scene.get_node("UnitAbilityExecutor")
+	# the casts are driven from here: however the units are authored, keep the AI
+	# out (the first turn is still deferred at this point)
+	var authored := {}
+	for u in _scene.get_node("TurnQueue").get_all_units():
+		authored[u.data] = u.data.controller
+		u.data.controller = UnitData.Controller.PLAYER
 	var ready: bool = await wait_until(func(): return _unit("Marta") != null and _unit("Theo") != null, 10.0)
 	if not ready:
 		skip("battle scene casts", "Marta / Theo not spawned")
@@ -41,13 +47,82 @@ func run() -> void:
 		await wait_until(func(): return not _executor._is_executing, CAST_TIMEOUT)
 		_test_direction_names()
 		await _test_hit_frames()
+		await _test_move_nowhere()
+		await _test_ai_stay_put()
+		_test_stranding_both_controls()
+		await _test_ai_retargets()
 		await _test_mp_spent_once()
 		await _test_debug_panel()
 		await _test_effect_hits_staged()
-		await _test_line_ability()	# last: the wind pushes units off their tiles
+		await _test_half_steps()
+		await _test_line_ability()	# the wind pushes units off their tiles
+		await _test_battle_end()	# very last: it ends the battle
+	for data in authored:
+		data.controller = authored[data]
 	_scene.queue_free()
 	BattleManager.reset()
 	await get_tree().process_frame
+
+# the authored pool and lava: where things are drawn on a half step, and what
+# the mouse picks there. A player and an AI move through the same mover
+func _test_half_steps() -> void:
+	var grid := _grid()
+	var water: Array = grid.get_all_cells().filter(func(c):
+		var t := grid.get_tile(c)
+		return t.surface_drop > 0 and t.terrain_type == BattleTileData.TerrainType.WATER and not grid.is_cell_occupied(c))
+	if water.is_empty():
+		skip("half steps", "no free half-step water on the map")
+		return
+	water.sort()
+	var cell: Vector3i = water[0]
+	var tile := grid.get_tile(cell)
+	var layer: TileMapLayer = tile.source_layer
+	var full: Vector2 = layer.to_global(layer.map_to_local(Vector2i(cell.x, cell.y))) - Vector2(0, Constants.TILE_ORIGIN_OFFSET)
+	var surface: Vector2 = _scene.grid_to_world(cell)
+	check(tile.is_walkable, "half step: water can be waded")
+	check_eq(surface - full, Vector2(0, Constants.HALF_STEP_PX), "half step: the surface is half a step down")
+	check_eq(_scene.stand_position(cell) - surface, Vector2(0, Constants.WATER_WADE_DEPTH), "half step: a unit stands below the water")
+	check_eq(grid.pick_cell(grid.get_reference_layer(), surface + Vector2(0, -3)), Vector2i(cell.x, cell.y), "half step: the mouse picks the sunk surface")
+	check_eq(_scene.world_to_grid(surface, cell.z), cell, "half step: world_to_grid inverts grid_to_world")
+
+	var unit := _unit("Marta")
+	var home: Vector3i = unit.grid_position
+	grid.move_actor(unit, home, cell, true)
+	unit.global_position = _scene.stand_position(cell)
+	unit.update_z_index()
+	check_eq(unit.wade_depth, float(Constants.WATER_WADE_DEPTH), "half step: wading unit is submerged")
+	check(not unit.unit_shadow.visible, "half step: no shadow in water")
+	var visuals: TileVisualManager = _scene.get_node("TileVisualManager")
+	tile.set_terrain(BattleTileData.TerrainType.ICE, true)
+	visuals.refresh(tile)
+	await get_tree().create_timer(0.3).timeout
+	check_eq(unit.global_position, surface, "half step: frozen water is stood on")
+	check_eq(unit.wade_depth, 0.0, "half step: nothing submerged on ice")
+	check(layer.get_cell_alternative_tile(Vector2i(cell.x, cell.y)) != 0, "half step: ice is drawn lowered")
+	tile.restore_base_terrain()
+	visuals.refresh(tile)
+	await get_tree().create_timer(0.3).timeout
+	check_eq(unit.global_position, _scene.stand_position(cell), "half step: thawed water is waded again")
+	check_eq(layer.get_cell_alternative_tile(Vector2i(cell.x, cell.y)), 0, "half step: the authored water is back")
+	# the rules read height, not the cell's z
+	check_eq(grid.height(cell), float(cell.z - 1), "half step: wading is a level down")
+	var bank: Vector3i = cell + Vector3i(-1, 0, 0)
+	check_eq(grid.height(bank), float(cell.z), "half step: the bank is at full height")
+	var pathfinder: Pathfinder = _scene.get("_pathfinder")
+	var steps := pathfinder.generate_movement_steps(bank, [cell] as Array[Vector3i])
+	check(steps[0].is_jump, "half step: getting into water is a jump")
+	check(unit.data.jump_height >= 1, "half step: everyone can climb back out")
+	check(not ForcedMovement.has_room(grid, cell, Direction.between(cell, bank)), "half step: no push up out of the water")
+	check(ForcedMovement.has_room(grid, bank, Direction.between(bank, cell), unit), "half step: a push can drop into the water")
+	tile.set_terrain(BattleTileData.TerrainType.ICE, true)
+	check_eq(grid.height(cell), cell.z - 0.5, "half step: ice is half a level down")
+	check(not ForcedMovement.has_room(grid, cell, Direction.between(cell, bank)), "half step: a slide stops at the bank")
+	tile.restore_base_terrain()
+
+	grid.move_actor(unit, cell, home, true)
+	unit.global_position = _scene.stand_position(home)
+	unit.update_z_index()
+	check_eq(unit.wade_depth, 0.0, "half step: dry again on land")
 
 func _unit(unit_name: String) -> Unit:
 	for u in BattleManager.player_units + BattleManager.enemy_units:
@@ -59,11 +134,11 @@ func _grid() -> BattleGrid:
 	return _scene.get("_battle_grid")
 
 # starts a real cast; pair with _finished() to wait for it
-func _cast(caster: Unit, cell: Vector3i, ability: AbilityData) -> Dictionary:
+func _cast(caster: Unit, cell: Vector3i, ability: AbilityData, direction: Direction.Cardinal = Direction.NONE) -> Dictionary:
 	var state := {"complete": false}
 	_executor.ability_complete.connect(func(): state["complete"] = true, CONNECT_ONE_SHOT)
 	_executor.execute_ability(caster, cell, ability, _scene.get_node("BattleCamera"),
-		_scene.get_node("ActionResolver"), _scene.get_node("EffectExecutor"))
+		_scene.get_node("ActionResolver"), _scene.get_node("EffectExecutor"), direction)
 	return state
 
 # every cast must end in ability_complete, with the director drained: a beat
@@ -79,6 +154,130 @@ func _finished(state: Dictionary, label: String) -> bool:
 func _make_durable(unit: Unit) -> void:
 	unit.data.max_hp = 999
 	unit.data.current_hp = 999
+
+# a "move" that goes nowhere (an AI staying put after it has acted, or aiming
+# for a tile it can no longer reach) must still finish: it once completed before
+# anyone was listening, and the turn hung
+func _test_move_nowhere() -> void:
+	await wait_until(func(): return BattleManager.active_unit is Unit, 5.0)
+	var unit: Unit = BattleManager.active_unit
+	BattleManager.change_state(BattleManager.BattleState.MOVE_SELECT)
+	BattleManager.confirm_move(unit.grid_position)	# not awaited: it may never return
+	var done: bool = await wait_until(func(): return BattleManager.current_state == BattleManager.BattleState.ACTION_SELECT, 5.0)
+	check(done, "move: staying put finishes", "state stuck at %s" % BattleManager.current_state)
+
+# the same through the AI's own move step: staying put, or aiming at a tile
+# that's taken by the time it gets there, is skipped rather than attempted
+func _test_ai_stay_put() -> void:
+	var unit: Unit = BattleManager.active_unit
+	var brain: AIBrain = _scene.get("_ai_brain")
+	var other := _unit("Theo" if unit.data.name != "Theo" else "Marta")
+	unit.data.has_moved = false
+	BattleManager.change_state(BattleManager.BattleState.ACTION_SELECT)
+	for target in [unit.grid_position, other.grid_position]:
+		var action := ActionCandidate.new()
+		action.move_cell = target
+		var at := unit.grid_position
+		await brain._execute_move(unit, action)
+		check(unit.grid_position == at and unit.can_move() and BattleManager.current_state == BattleManager.BattleState.ACTION_SELECT,
+			"AI move: %s is skipped" % ("staying put" if target == at else "a taken tile"))
+
+# the player's highlighted range and the AI's candidate moves must agree about
+# an icy ally they'd be stranded on
+func _test_stranding_both_controls() -> void:
+	var grid := _grid()
+	var pathfinder: Pathfinder = _scene.get("_pathfinder")
+	var walker := _unit("Marta")
+	var query := RangeQuery.for_movement(walker.data)
+	var player := TurnContext.for_unit(walker, pathfinder)
+	var ai := ActionEnumerator.get_reachable_tiles(walker, grid.get_tile(walker.grid_position), pathfinder)
+	check_eq(ai, pathfinder.get_cells_in_range(walker.grid_position, query, walker), "stranding: the AI's moves come from the movement query")
+	player.refresh_move_range(pathfinder)
+	var expected := ai.duplicate()
+	expected.erase(walker.grid_position)
+	check_eq(player.reachable_move_cells, expected, "stranding: and so does the player's range")
+
+# the AI plans its cast before it moves; if the target is gone by then (blown
+# away by wind), it must not attack the empty tile
+func _test_ai_retargets() -> void:
+	var unit: Unit = BattleManager.active_unit
+	var brain: AIBrain = _scene.get("_ai_brain")
+	var pathfinder: Pathfinder = _scene.get("_pathfinder")
+	var grid := _grid()
+	var foes: Array = _scene.get_node("TurnQueue").get_all_units().filter(func(u): return unit.data.is_hostile_to(u.data) and u.is_alive())
+	var strike: AbilityData = unit.data.job.fight_ability
+	var context := TurnContext.for_unit(unit, pathfinder)
+	var spots: Array = []	# free tiles beside the unit that it can hit
+	context.select_ability(strike, pathfinder)
+	for direction in Direction.ALL:
+		var cell = AbilityLine.surface_cell(grid, AbilityLine.footprint(unit.grid_position + Direction.to_vector(direction)))
+		if cell != null and grid.get_actor_at(cell) == null and context.is_reachable(cell, true):
+			spots.append(cell)
+	if foes.is_empty() or spots.size() < 2:
+		skip("AI retarget", "no foe or no room beside the active unit")
+		return
+	var foe: Unit = foes[0]
+	var home := foe.grid_position
+	var hp := foe.data.current_hp
+	_make_durable(foe)
+	grid.move_actor(foe, home, spots[1])
+	var action := ActionCandidate.new()
+	action.ability = strike
+	action.move_cell = unit.grid_position
+	action.target_cell = spots[0]	# where it was when the turn was planned
+	brain._turn_context = context
+	brain._board_context = brain._build_board_context(unit)
+	var aimed: Array = []
+	var used: Array = []
+	var on_cast := func(_u, cell, ability, _c, _d):
+		aimed.append(cell)
+		used.append(ability)
+	BattleManager.unit_executed_ability.connect(on_cast)
+	unit.data.has_acted = false
+	BattleManager.change_state(BattleManager.BattleState.ACTION_SELECT)
+	await brain._execute_ability(unit, action)
+	BattleManager.unit_executed_ability.disconnect(on_cast)
+	check(not aimed.is_empty() and aimed[0] != spots[0], "AI retarget: it doesn't attack the tile its target left", str(aimed))
+	check(aimed.is_empty() or AbilityLine.is_column_ability(used[0]) or (grid.get_actor_at(aimed[0]) != null and unit.data.is_hostile_to(grid.get_actor_at(aimed[0]).data)), "AI retarget: it aims at an opponent's new tile", str(aimed))
+	grid.move_actor(foe, foe.grid_position, home)
+	foe.data.current_hp = hp
+	unit.data.has_acted = false
+
+# the blow that wins the battle: the action that was resolving finishes, and
+# nothing (the player's menu, or an AI turn with its move still to come) may
+# carry the battle on. It once reopened the action menu with no active unit
+func _test_battle_end() -> void:
+	if _stuck:
+		return
+	await wait_until(func(): return BattleManager.active_unit is Unit, 5.0)
+	var unit: Unit = BattleManager.active_unit
+	var brain: AIBrain = _scene.get("_ai_brain")
+	var enemies: Array = _scene.get_node("TurnQueue").get_all_living_enemies()
+	var results: Array = []
+	var on_end := func(won: bool): results.append(won)
+	BattleManager.battle_ended.connect(on_end)
+	for enemy in enemies:
+		enemy.data.is_dead = true
+		BattleEvents.actor_died.emit(enemy)
+	# the AI's own move step, going somewhere real
+	unit.data.has_moved = false
+	BattleManager.change_state(BattleManager.BattleState.ACTION_SELECT)
+	var pathfinder: Pathfinder = _scene.get("_pathfinder")
+	var reachable := ActionEnumerator.get_reachable_tiles(unit, _grid().get_tile(unit.grid_position), pathfinder)
+	var follow_up := ActionCandidate.new()
+	follow_up.move_cell = reachable.keys().filter(func(c): return reachable[c])[0]
+	follow_up.ability = unit.data.job.fight_ability
+	_scene.get("_turn_context").refresh_move_range(pathfinder)
+	await brain._execute_move(unit, follow_up)
+	check_eq(results, [true], "battle end: winning ends the turn by itself")
+	var players: Array = []
+	check(BattleManager.battle_over and BattleManager.active_unit == null, "battle end: decided, nobody is active")
+	await brain._execute_ability(unit, follow_up)
+	BattleManager.change_state(BattleManager.BattleState.ACTION_SELECT)
+	check_eq(BattleManager.current_state, BattleManager.BattleState.SETUP, "battle end: nothing carries the battle on")
+	BattleManager.battle_ended.disconnect(on_end)
+	for actor in enemies + players:
+		actor.data.is_dead = false
 
 # effect damage outside a cast (a turn-end FROZEN tick, a standalone hit) must
 # have the camera on the unit BEFORE it lands: when the HP changes, a sequence
@@ -169,6 +368,10 @@ func _test_debug_panel() -> void:
 	var indicators: Dictionary = _scene.get_node("TileVisualManager")._effect_direction_indicators
 	var drifting := cells.filter(func(c): return indicators.has(c) and indicators[c].get_children().any(func(n): return n is WindDrift))
 	check_eq(drifting.size(), cells.size(), "debug panel: every windy tile has motes drifting over it")
+	var in_front := drifting.all(func(c): return indicators[c].get_children().any(func(n): return n is WindDrift and n._front.z_index == DepthOrder.floating_z(_grid(), c)))
+	check(in_front, "debug panel: with a layer of them above the actors on each tile")
+	var layers := _scene.get_node("TerrainLayers").get_children().filter(func(n): return n is TileMapLayer)
+	check(layers.all(func(l): return l.rendering_quadrant_size == 1), "tile glow: no block of tiles shares the 16-light limit")
 	check(not director.quick, "debug panel: quick mode is switched back off afterwards")
 	_press(panel, "Clear all")
 	await wait_until(func(): return not director.is_busy(), 5.0)
@@ -299,22 +502,24 @@ func _test_line_ability() -> void:
 		skip("line ability", "Call_Wind.tres missing")
 		return
 	var ability := load(CALL_WIND) as AbilityData
-	var lines := AbilityLine.all_lines(_grid(), marta.grid_position, ability)
-	var direction = null
+	# the in-range tile and heading whose column holds the most units
+	var context := TurnContext.for_unit(marta, _scene.get("_pathfinder"))
+	context.select_ability(ability, _scene.get("_pathfinder"))
+	var origin := marta.grid_position
+	var direction := Direction.SE
 	var on_line: Array[Unit] = []
-	for d in lines:
+	for choice in context.column_choices():
 		var units: Array[Unit] = []
-		for cell in lines[d]:
+		for cell in AbilityLine.column(_grid(), choice["cell"], choice["direction"]):
 			for actor in _grid().get_actors_stacked_at(cell):
 				if actor is Unit:
 					units.append(actor)
-		if direction == null or units.size() > on_line.size():
-			direction = d
+		if units.size() > on_line.size():
+			origin = choice["cell"]
+			direction = choice["direction"]
 			on_line = units
-	if direction == null:
-		skip("line ability", "Marta has no line to cast along")
-		return
-	var line: Array = lines[direction]
+	var line: Array = AbilityLine.column(_grid(), origin, direction)
+	await _test_two_step_input(marta, ability, context)
 	var hp := {}
 	var start := {}
 	for u in on_line:
@@ -333,17 +538,22 @@ func _test_line_ability() -> void:
 			beats["visuals_playing_at_first"] = _visuals().filter(func(v): return not v.is_complete()).size()
 		beats["queued"] += 1
 	BattleEvents.tile_effect_applied.connect(on_beat)
+	var batches: Array = []	# tile counts of the all-at-once applications
+	var on_batch := func(tiles, _id):
+		beats["visuals_playing_at_first"] = _visuals().filter(func(v): return not v.is_complete()).size()
+		batches.append(tiles.size())
+	BattleEvents.tile_effects_applied.connect(on_batch)
 
 	# a non-striking line (Call Wind) must never roll against them: no dodge
 	var dodged := {}
 	var watchers := {}
 	for u in on_line:
-		var w := func(anim_name: StringName): if anim_name == &"missed": dodged[u] = true
+		var w := func(anim_name: StringName): if String(anim_name).begins_with("missed"): dodged[u] = true
 		watchers[u] = w
 		u.unit_animation_player.animation_started.connect(w)
 
 	var positions := {}	# instance id -> where it played
-	var state := _cast(marta, line[0], ability)
+	var state := _cast(marta, origin, ability, direction)
 	var deadline := Time.get_ticks_msec() + int(CAST_TIMEOUT * 1000.0)
 	while not state["complete"] and Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
@@ -352,6 +562,7 @@ func _test_line_ability() -> void:
 				positions[v.get_instance_id()] = v.global_position
 	var finished: bool = await _finished(state, "Call Wind along a line of %d tiles" % line.size())
 	BattleEvents.tile_effect_applied.disconnect(on_beat)
+	BattleEvents.tile_effects_applied.disconnect(on_batch)
 
 	var expected: Array = []
 	for cell in line:
@@ -365,7 +576,7 @@ func _test_line_ability() -> void:
 		else:
 			# no hit of its own: any damage is crash damage from where it blew them
 			var lost: int = hp[u] - u.data.current_hp
-			check(lost % WindyHandler.CRASH_DAMAGE == 0, "line (no strike): %s takes only crash damage, no hit" % u.data.name, "lost %d" % lost)
+			check(lost % EffectDamageResolver.portion(u, WindyHandler.CRASH_MULTIPLIER) == 0, "line (no strike): %s takes only crash damage, no hit" % u.data.name, "lost %d" % lost)
 			check(not dodged.has(u), "line (no strike): %s doesn't play a miss" % u.data.name)
 	if not finished:
 		return
@@ -386,14 +597,70 @@ func _test_line_ability() -> void:
 				wrong.append("%s: %s" % [cell, Direction.name_of(gust.direction)])
 		check(wrong.is_empty(), "line: every WINDY tile blows %s, the way the line runs" % Direction.name_of(direction),
 			"wrong heading on %s" % str(wrong))
-	check(beats["queued"] > 0, "line: the tile effects queued their cinematic beats")
+	check_eq(batches, [line.size()], "line: the wind appears on every tile at once")
+	check_eq(beats["queued"], 0, "line: no camera beat per tile")
 	if ability.effect_timing == AbilityData.EffectTiming.AFTER_ANIMATION:
 		check_eq(beats["visuals_playing_at_first"], 0, "line (after animation): no effect lands while the line is still animating")
 	if ability.effects.has(EffectId.Id.WINDY):
-		# a gust shoves whoever stands in it down the line (FEATHERed first)
+		# nothing is carried upwind (a unit already at the far end stays there)
+		var step := Direction.to_vector(direction)
 		for u in on_line:
-			check(Direction.between(start[u], u.grid_position) == direction,
-				"line: the wind pushes %s %s down the line" % [u.data.name, Direction.name_of(direction)],
+			var moved := AbilityLine.footprint(u.grid_position) - AbilityLine.footprint(start[u])
+			check(moved.x * step.x + moved.y * step.y >= 0,
+				"line: the wind never pushes %s upwind" % u.data.name,
 				"%s -> %s" % [start[u], u.grid_position])
+		for cell in line:
+			check_eq(_grid().get_tile(cell).get_effect(EffectId.Id.WINDY).rounds_remaining, 4, "line: wind on %s lasts 4 rounds" % str(cell))
 	check(not _executor._director.is_busy(), "line: every queued beat played (director idle at the end)")
 
+
+# tile, then direction, through BattleManager and the scene's own handlers
+func _test_two_step_input(marta: Unit, ability: AbilityData, context: TurnContext) -> void:
+	var state_before := BattleManager.current_state
+	var active_before := BattleManager.active_unit
+	BattleManager.active_unit = marta
+	_scene.set("_turn_context", context)
+	BattleManager._current_ability = ability
+	BattleManager.current_state = BattleManager.BattleState.TARGET_SELECT
+	var mp: int = marta.data.current_mp
+
+	# a corner of the map: two squares float past the edge
+	var corner: Vector3i = AbilityLine.column(_grid(), marta.grid_position, Direction.SE)[0]
+	corner = AbilityLine.column(_grid(), corner, Direction.SW)[0]
+	await BattleManager.confirm_target(corner)
+	check_eq(BattleManager.current_state, BattleManager.BattleState.DIRECTION_SELECT, "two-step: picking the tile asks for a direction")
+	check_eq(marta.data.current_mp, mp, "two-step: nothing is spent yet")
+	var markers: Dictionary = _scene.get("_direction_markers")
+	check_eq(markers.size(), 4, "two-step: four direction squares, even at a corner")
+	check_eq((_scene.get("_highlight_manager") as HighlightManager)._direction_highlights.size(), 4, "two-step: the orange squares are drawn")
+	for cell_2d in markers:
+		check_eq(_scene._direction_at(cell_2d), markers[cell_2d], "two-step: clicking a square picks its side")
+	_test_direction_hover()
+	BattleManager.cancel_action()
+	check_eq(BattleManager.current_state, BattleManager.BattleState.TARGET_SELECT, "two-step: cancel returns to picking the tile")
+	check((_scene.get("_direction_markers") as Dictionary).is_empty(), "two-step: cancel removes the markers")
+	check((_scene.get("_highlight_manager") as HighlightManager)._direction_highlights.is_empty(), "two-step: cancel removes the squares")
+
+	BattleManager.current_state = state_before
+	BattleManager.active_unit = active_before
+	await get_tree().process_frame
+
+# hovering a direction: it and its opposite stay orange and blow the same way,
+# the two sides grey out
+func _test_direction_hover() -> void:
+	var highlights: HighlightManager = _scene.get("_highlight_manager")
+	var visuals: Dictionary = _scene.get("_marker_visuals")
+	var dimmed := func(side) -> bool:
+		var material: ShaderMaterial = visuals[side]["square"].get_node("Sprite2D").material
+		return material.get_shader_parameter("tint") == HighlightManager.DIMMED_COLOR
+	for direction in Direction.ALL:
+		var label := Direction.name_of(direction)
+		_scene._preview_direction(direction)
+		var opposite := Direction.opposite(direction)
+		check(not dimmed.call(direction) and not dimmed.call(opposite), "hover %s: the column's squares stay orange" % label)
+		check_eq(visuals[opposite]["heading"], direction, "hover %s: the opposite arrow turns to match" % label)
+		var sides := Direction.ALL.filter(func(d): return d != direction and d != opposite)
+		check(sides.all(func(d): return dimmed.call(d) and visuals[d]["arrow"].modulate.a < 0.5), "hover %s: the side squares are greyed out" % label)
+	_scene._preview_direction(Direction.NONE)
+	check(Direction.ALL.all(func(d): return not dimmed.call(d) and visuals[d]["heading"] == d), "hover off: all four orange and outward again")
+	check_eq(highlights._direction_highlights.size(), 4, "hover: still four squares")

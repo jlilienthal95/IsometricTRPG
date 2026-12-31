@@ -119,6 +119,13 @@ func on_tile_event(tile: BattleTileData, event: TileEvent, instance: EffectInsta
 func on_applied(target, instance: EffectInstance, context: EffectContext, refreshed: bool) -> void:
 	pass
 
+# override for what the effect sets off once it has landed (a gust shoving
+# whoever stands in it). Runs after on_applied; when many tiles appear at once,
+# only after all of them are showing. Default no-op.
+@warning_ignore("unused_parameter")
+func on_landed(target, instance: EffectInstance, context: EffectContext) -> void:
+	pass
+
 # override to clean up when this effect is removed, for ANY reason (expired,
 # neutralized, melted). Fires after the effect is off the target; terrain that
 # was reversibly converted is already restored by the time this runs. Default
@@ -221,10 +228,7 @@ func _resolve_actor_damage(actor: BattleActor, context: EffectContext) -> void:
 		return
 	if actor is BattleObject and not config.damages_objects:
 		return
-	var base_amount = int(Constants.BASE_DAMAGE_UNIT * config.damage_multiplier)
-	if config.respects_weaknesses and actor.data.weaknesses.has(get_effect_id()):
-		base_amount *= 2
-	var damage = EffectDamageResolver.resolve(actor, get_effect_id(), base_amount)
+	var damage = EffectDamageResolver.resolve(actor, get_effect_id(), config.damage_multiplier, config.element)
 	@warning_ignore("redundant_await")
 	await context.executor.apply_damage(actor,damage)
 
@@ -232,7 +236,7 @@ func _resolve_actor_heal(actor: BattleActor, context: EffectContext) -> void:
 	var config = get_effect_config()
 	if not config.heals or config.heal_multiplier <= 0.0:
 		return
-	var amount = int(Constants.BASE_DAMAGE_UNIT * config.heal_multiplier)
+	var amount = EffectDamageResolver.portion(actor, config.heal_multiplier)
 	@warning_ignore("redundant_await")
 	await context.executor.apply_heal(actor, amount)
 

@@ -16,6 +16,7 @@ func run() -> void:
 	_test_walkable_object_passthrough()
 	_test_ability_targeting()
 	_test_enemy_in_range_shown_invalid()
+	_test_no_stranding_on_allies()
 	_test_movement_path_steps()
 
 func _make(grid_w: int, grid_h: int) -> Array:
@@ -100,9 +101,9 @@ func _test_enemy_in_range_shown_invalid() -> void:
 	var enemy = _new_unit()
 	add_child(enemy)
 	grid.place_unit(enemy, Vector3i(1, 0, 0))
-	# _is_ally() splits teams by BattleManager.player_units membership; register the
-	# mover as a player so the other unit really is an enemy. Restored below.
-	BattleManager.player_units.append(unit)
+	# opposite sides, so the other unit really is an enemy
+	unit.data.type = BattleActorData.Type.PLAYER
+	enemy.data.type = BattleActorData.Type.ENEMY
 
 	var cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(3), unit)
 	check(cells.has(Vector3i(1, 0, 0)) and cells[Vector3i(1, 0, 0)] == false, "enemy: its cell in range but marked invalid")
@@ -111,7 +112,6 @@ func _test_enemy_in_range_shown_invalid() -> void:
 	# out of range: an enemy past max_range must not appear at all
 	var far = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(0), unit)
 	check(not far.has(Vector3i(1, 0, 0)), "enemy: beyond max range not shown")
-	BattleManager.player_units.erase(unit)
 
 func _test_ability_targeting() -> void:
 	var setup = _make(3, 1)
@@ -153,3 +153,39 @@ func _test_movement_path_steps() -> void:
 		check_eq(steps[1].cell, Vector3i(2, 0, 0), "path: second step is the destination")
 		check_eq(steps[0].is_jump, false, "path: flat step not flagged as jump")
 		check_eq(steps[0].elevation_delta, 0, "path: flat step has zero elevation delta")
+
+# walking past an ally is only offered where the walk can physically happen. The
+# same query serves the player's range and the AI's moves
+func _test_no_stranding_on_allies() -> void:
+	# 4x1 corridor: walker, ally, then either free floor or a second ally
+	for row in [
+			[EffectId.Id.SLIPPERY, Direction.NONE, false, true, "ice, room beyond"],
+			[EffectId.Id.SLIPPERY, Direction.NONE, true, false, "ice, boxed in"],
+			[EffectId.Id.WINDY, Direction.SE, true, false, "wind into a body"],
+			[EffectId.Id.WINDY, Direction.NW, true, true, "wind back toward the walker's own (vacated) tile"],
+			[EffectId.Id.WINDY, Direction.NE, false, false, "wind into the wall"],
+			[EffectId.Id.WINDY, Direction.NONE, true, true, "still air"]]:
+		var setup = _make(4, 1)
+		var grid: BattleGrid = setup[0]
+		var pf: Pathfinder = setup[1]
+		var units: Array[Unit] = []
+		for x in ([0, 1, 2] if row[2] else [0, 1]):
+			var unit = _new_unit()
+			unit.data.type = BattleActorData.Type.PLAYER
+			add_child(unit)
+			grid.place_unit(unit, Vector3i(x, 0, 0))
+			units.append(unit)
+		var tile := grid.get_tile(Vector3i(1, 0, 0))
+		tile.apply_effect(row[0])
+		tile.get_effect(row[0]).direction = row[1]
+		var cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(3), units[0])
+		check_eq(cells.get(Vector3i(3, 0, 0), false), row[3], "stranding, %s: tiles past the ally" % row[4])
+		check(cells.has(Vector3i(1, 0, 0)) and not cells[Vector3i(1, 0, 0)], "stranding, %s: the ally's tile still shows, unusable" % row[4])
+		if row[0] == EffectId.Id.WINDY and not row[3]:
+			units[0].data.immunities.append(EffectId.Id.FEATHER)
+			cells = pf.get_cells_in_range(Vector3i(0, 0, 0), _move_query(3), units[0])
+			check(cells.get(Vector3i(3, 0, 0), false), "stranding, %s: an immune walker passes" % row[4])
+		for unit in units:
+			unit.queue_free()
+		grid.queue_free()
+		pf.queue_free()

@@ -14,3 +14,4 @@ var pathfinder: Pathfinder = null
 # convenience partitions so considerations don't re-derive them per candidate
 var player_units: Array[BattleActor] = []
 var enemy_units: Array[BattleActor] = []
+var neutral_units: Array[BattleActor] = []

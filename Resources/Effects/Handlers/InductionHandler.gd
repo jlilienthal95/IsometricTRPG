@@ -17,4 +17,5 @@ func get_effect_config() -> EffectConfig:
 	config.spreads_to_occupants = true
 	config.deals_damage = true
 	config.damage_multiplier = 0.25
+	config.element = ElementData.Element.ELECTRICITY
 	return config

@@ -42,7 +42,7 @@ func setup(grid: BattleGrid, mover: UnitMover, director: CinematicDirector) -> v
 	_director = director
 
 # begins ability execution — guards against concurrent executions
-func execute_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, camera: BattleCamera, action_resolver: ActionResolver, effect_executor: EffectExecutor) -> void:
+func execute_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, camera: BattleCamera, action_resolver: ActionResolver, effect_executor: EffectExecutor, direction: Direction.Cardinal = Direction.NONE) -> void:
 	if _is_executing:
 		push_error("UnitAbilityExecutor: ability execution already in progress")
 		return
@@ -67,7 +67,12 @@ func execute_ability(caster: Unit, target_cell: Vector3i, ability: AbilityData, 
 	# cell only picks the direction. Aim (facing, camera) at the line's first tile.
 	_line_cells = []
 	_line_direction = Direction.NONE
-	if AbilityLine.is_line_ability(ability):
+	if AbilityLine.is_column_ability(ability):
+		# the chosen tile and direction define the column; aim at the chosen tile
+		_line_direction = direction
+		_line_cells = AbilityLine.column(_grid, target_cell, direction)
+		_single_target = _target_tile
+	elif AbilityLine.is_line_ability(ability):
 		_line_direction = AbilityLine.direction_to(caster.grid_position, target_cell)
 		_line_cells = AbilityLine.cells(_grid, caster.grid_position, _line_direction, ability)
 		if not _line_cells.is_empty():
@@ -146,8 +151,10 @@ func _execute_sequence() -> void:
 		await _wait(hit_delay)
 		await resolve_ability(_action_resolver)
 	else:
-		# 3. the effect spawns at the caster impact frame
-		await _wait(caster_impact_delay)
+		# 3. the effect spawns at the caster impact frame, after any earlier
+		#    releases of a volley
+		var waited := await _loose_volley(caster_anim, caster_anim_fps, caster_impact_delay)
+		await _wait(caster_impact_delay - waited)
 		var effect = _launch_effect()
 		var visual_state := {"done": false}
 		if effect != null:
@@ -295,6 +302,8 @@ func _hit_actor(target: BattleActor, result: ActionResult, event: TileEvent, eve
 			await target.apply_heal(result.damage)
 		else:
 			await target.apply_damage(result.damage)
+			if _ability.intent == AbilityData.Intent.OFFENSIVE and target is Unit:
+				BattleEvents.unit_attacked.emit(target, _caster)
 			# passive terrain reactions (e.g. a slip on ice) fire at the instant
 			# of impact, before rider effects — not on a trailing timer
 			await _apply_event_effects(target, event, event_tile)
@@ -328,7 +337,8 @@ func _hit_actor(target: BattleActor, result: ActionResult, event: TileEvent, eve
 # charge_frame and impact_on_arrival don't apply to lines.
 # =============================================================================
 func _execute_line(caster_impact_delay: float) -> void:
-	await _wait(caster_impact_delay)
+	# the wave and the camera both leave together, a beat after the impact frame
+	await _wait(caster_impact_delay + AbilityVisual.IMPACT_HOLD_SECONDS)
 	var strike := AbilityTiming.frame_to_seconds(_ability.impact_frame, _get_ability_anim_fps())
 	if strike <= 0.0:
 		strike = AbilityVisual.TILE_STEP_SECONDS
@@ -367,8 +377,17 @@ func _execute_line(caster_impact_delay: float) -> void:
 	# gust shoving its occupant down the line) finds the rest of the line
 	# already in place ahead of it, and the tiles ahead already cleared
 	if _ability.effect_timing == AbilityData.EffectTiming.AFTER_ANIMATION:
+		var tiles: Array[BattleTileData] = []
 		for i in range(_line_cells.size() - 1, -1, -1):
-			await _lay_line_effects(_grid.get_tile(_line_cells[i]))
+			var line_tile := _grid.get_tile(_line_cells[i])
+			if line_tile != null:
+				tiles.append(line_tile)
+		for effect_id in _ability.effects.keys():
+			if EffectRegistry.get_handler(effect_id).get_effect_config().appears_all_at_once:
+				await _effect_executor.apply_effect_to_tiles(tiles, effect_id, _effect_context)
+			else:
+				for line_tile in tiles:
+					await _effect_executor.apply_effect(line_tile, effect_id, -1, _effect_context)
 
 # the ability's effects on one tile of its line
 func _lay_line_effects(tile: BattleTileData) -> void:
@@ -390,6 +409,24 @@ func _launch_effect() -> AbilityVisual:
 	effect.spawn(_caster.global_position, _caster, _ability)
 	effect.visible = true
 	return effect
+
+# an animation that fires several times: a visual-only projectile at each
+# release before the one that strikes. Returns how far into the animation it got
+func _loose_volley(anim: AbilityData.UnitAnimation, fps: float, impact_delay: float) -> float:
+	var waited := 0.0
+	for frame in _caster.data.get_caster_volley_frames(anim):
+		var at := AbilityTiming.frame_to_seconds(frame, fps)
+		if at >= impact_delay:
+			break
+		await _wait(at - waited)
+		waited = at
+		var extra := _launch_effect()
+		if extra != null:
+			extra.drives_camera = false
+			if _single_target is BattleActor:
+				extra.visual_complete.connect(_single_target.play_impact_only)
+			extra.travel(_get_target_world_pos(), _ability, _camera)
+	return waited
 
 func _travel_path(effect: Node2D, path: Array[Vector2] = []) -> void:
 	pass # TODO: implement path-based travel

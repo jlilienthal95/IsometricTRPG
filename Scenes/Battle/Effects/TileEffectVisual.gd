@@ -17,14 +17,3 @@ extends Node2D
 
 @onready var sprite: AnimatedSprite2D = $"."
 @onready var node: Node2D = $Node2D
-
-const NORMAL_ALPHA: float = 1.0
-const OCCUPIED_ALPHA: float = 0.7
-
-# how many actors currently standing on this tile are "occupying" it for the
-# purpose of the alpha fade (NORMAL_ALPHA vs OCCUPIED_ALPHA above) — not yet
-# wired up to anything that reads/writes it; left as-authored from the
-# original Burning/Electrified scripts rather than guessed at, since the
-# intended trigger (probably: dim the effect when a unit stands on top of it)
-# isn't implemented anywhere yet
-var _occupant_count: int = 0

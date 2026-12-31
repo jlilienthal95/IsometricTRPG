@@ -17,6 +17,8 @@
 [ext_resource type="PackedScene" uid="uid://djcnqynklsoer" path="res://Scenes/Battle/Cursor.tscn" id="13_36cr5"]
 [ext_resource type="PackedScene" uid="uid://chiled6p4i1l6" path="res://Scenes/Testing/DebugPanel.tscn" id="13_sufya"]
 [ext_resource type="TileSet" uid="uid://dksjpj2u6gwt8" path="res://Assets/Sprites/Tilesets/Jumpstart/Jumpstart.tres" id="14_6tvrj"]
+[ext_resource type="Texture2D" uid="uid://caefvmtugvbx7" path="res://Assets/Backgrounds/Ansimuz/Mountain Clear/Assets/layers/back.png" id="14_brxyk"]
+[ext_resource type="Texture2D" uid="uid://bhbgi5yy2m4w6" path="res://Assets/Backgrounds/Ansimuz/Mountain Clear/Assets/layers/Middle.png" id="15_d4k4i"]
 [ext_resource type="Script" uid="uid://b42v0b2e3owgr" path="res://Core/Battle/TurnQueue.gd" id="17_n1ain"]
 [ext_resource type="Script" uid="uid://cx1sv0invhqnq" path="res://Scenes/Battle/ActorMarker.gd" id="19_2oujk"]
 [ext_resource type="Resource" uid="uid://0p5a4c25r15j" path="res://Scenes/Battle/Objects/Barrel/Barrel.tres" id="20_fm2jp"]
@@ -115,9 +117,55 @@ script = ExtResource("3_4nlbu")
 [node name="AnimationPlayer" type="AnimationPlayer" parent="BattleCamera" unique_id=1679858811]
 libraries/ = SubResource("AnimationLibrary_n1ain")
 
+[node name="Background Layers" type="Node" parent="." unique_id=1577256176]
+
+[node name="Background" type="CanvasLayer" parent="Background Layers" unique_id=1787117291]
+layer = -1
+
+[node name="TextureRect" type="TextureRect" parent="Background Layers/Background" unique_id=168833849]
+light_mask = 0
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -184.0
+offset_top = -104.0
+offset_right = 184.0
+offset_bottom = 104.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("14_brxyk")
+
+[node name="Middle Parallax" type="Parallax2D" parent="Background Layers" unique_id=703947519]
+z_index = -200
+scroll_scale = Vector2(0.2, 0.2)
+repeat_size = Vector2(368, 0)
+repeat_times = 3
+
+[node name="Middle Parallax Sprite" type="Sprite2D" parent="Background Layers/Middle Parallax" unique_id=919711342]
+light_mask = 0
+position = Vector2(169, 60)
+texture = ExtResource("15_d4k4i")
+
+[node name="Close Parallax" type="Parallax2D" parent="Background Layers" unique_id=1870905249]
+z_index = -200
+scroll_scale = Vector2(0.4, 0.4)
+scroll_offset = Vector2(0, 35)
+repeat_size = Vector2(736, 0)
+repeat_times = 3
+
+[node name="Close Parallax Sprite" type="Sprite2D" parent="Background Layers/Close Parallax" unique_id=1765561070]
+light_mask = 0
+position = Vector2(169, 82)
+scale = Vector2(2, 2)
+texture = ExtResource("15_d4k4i")
+
 [node name="CanvasLayer" type="CanvasLayer" parent="." unique_id=645934609]
 
 [node name="BattleUI" parent="CanvasLayer" unique_id=1979739976 instance=ExtResource("10_n1ain")]
+visible = false
 
 [node name="DebugPanel" parent="CanvasLayer" unique_id=591785918 instance=ExtResource("13_sufya")]
 metadata/_edit_use_anchors_ = true
@@ -134,6 +182,7 @@ scale = Vector2(0.25, 0.25)
 [node name="TerrainLayers" type="Node2D" parent="." unique_id=1207183569]
 z_as_relative = false
 y_sort_enabled = true
+position = Vector2(168, 198)
 
 [node name="Elevation0" type="TileMapLayer" parent="TerrainLayers" unique_id=512759087]
 z_as_relative = false
@@ -160,6 +209,12 @@ metadata/_custom_type_script = "uid://cx1sv0invhqnq"
 
 [node name="ActorMarker3" type="Node2D" parent="TerrainLayers/Elevation1" unique_id=294724677 groups=["actor_markers"]]
 position = Vector2(-96, -64)
+script = ExtResource("19_2oujk")
+actor_data = ExtResource("23_jbiss")
+metadata/_custom_type_script = "uid://cx1sv0invhqnq"
+
+[node name="ActorMarker4" type="Node2D" parent="TerrainLayers/Elevation1" unique_id=2036071286 groups=["actor_markers"]]
+position = Vector2(-144, -86)
 script = ExtResource("19_2oujk")
 actor_data = ExtResource("23_jbiss")
 metadata/_custom_type_script = "uid://cx1sv0invhqnq"
@@ -203,7 +258,7 @@ tile_set = ExtResource("14_6tvrj")
 [node name="Elevation4" type="TileMapLayer" parent="TerrainLayers" unique_id=505079352]
 z_index = 16
 z_as_relative = false
-tile_map_data = PackedByteArray("AAD3//j/AAADAAMAAAD2//j/AAADAAMAAAD1//j/AAADAAMAAAD0//j/AAADAAMAAADz//j/AAADAAMAAADy//j/AAADAAMAAAD3//f/AQAAAAAAAAD2//f/AQAHAAAAAAD1//f/AQAAAAAAAAD0//f/AQAAAAAAAADz//f/AQAAAAAAAADy//f/AQAIAAAAAAD3//b/AQAAAAAAAAD2//b/AQAHAAAAAAD1//b/AQAAAAAAAAD0//b/AQAAAAAAAADz//b/AQAAAAAAAADy//b/AQAIAAAAAAD0//X/AAAMAAQAAADz//X/AAAMAAQAAADy//X/AQAIAAAAAAD1//X/AQAAAAAAAAD2//X/AQAHAAAAAAD3//X/AQAAAAAAAAD3//T/AQAAAAAAAAD6//H/AQAAAAAAAAD7//H/AQAAAAAAAAD5//H/AQAAAAAAAAD4//H/AQAAAAAAAAD3//H/AQAAAAAAAAD3//L/AQAAAAAAAAD2//L/AQAIAAAAAAD2//P/AQAHAAAAAAD3//P/AQAAAAAAAAD2//T/AQAHAAAAAAD2//H/AQAAAAAAAAD1//H/AQAAAAAAAAD0//H/AQAAAAAAAAD0//L/AQAAAAAAAAD0//P/AAAMAAQAAAD0//T/AAAMAAQAAAD1//T/AQAAAAAAAAD1//P/AQAAAAAAAAD1//L/AQAAAAAAAADz//T/AAAMAAQAAADy//T/AQAIAAAAAADy//P/AQAIAAAAAADy//L/AQAIAAAAAADy//H/AQAAAAAAAADz//H/AQAAAAAAAADz//L/AQAAAAAAAADz//P/AAAMAAQAAAD8//H/AAAEAAMAAAD4//L/AQAAAAAAAAD5//L/AQAAAAAAAAD6//b/AAAAAAMAAAD5//b/AAAAAAMAAAD5//X/AAAAAAMAAAD6//X/AAAAAAMAAAD6//T/AAAAAAMAAAD5//T/AAAAAAMAAAD8//D/AgAEAAMAAAA=")
+tile_map_data = PackedByteArray("AAD3//j/AAADAAMAAAD2//j/AAADAAMAAAD1//j/AAADAAMAAAD0//j/AAADAAMAAADz//j/AAADAAMAAADy//j/AAADAAMAAAD3//f/AQAAAAAAAAD2//f/AQAHAAAAAAD1//f/AQAAAAAAAAD0//f/AQAAAAAAAADz//f/AQAAAAAAAAD3//b/AQAAAAAAAAD2//b/AQAHAAAAAAD1//b/AQAAAAAAAAD0//b/AQAAAAAAAADz//b/AQAAAAAAAAD0//X/AAAMAAQAAADz//X/AAAMAAQAAAD1//X/AQAAAAAAAAD2//X/AQAHAAAAAAD3//X/AQAAAAAAAAD3//T/AQAAAAAAAAD6//H/AQAAAAAAAAD7//H/AQAAAAAAAAD5//H/AQAAAAAAAAD4//H/AQAAAAAAAAD3//H/AQAAAAAAAAD3//L/AQAAAAAAAAD2//L/AQAIAAAAAAD2//P/AQAHAAAAAAD3//P/AQAAAAAAAAD2//T/AQAHAAAAAAD2//H/AQAAAAAAAAD1//H/AQAAAAAAAAD0//H/AQAAAAAAAAD0//L/AQAAAAAAAAD0//P/AAAMAAQAAAD0//T/AAAMAAQAAAD1//T/AQAAAAAAAAD1//P/AQAAAAAAAAD1//L/AQAAAAAAAADz//H/AQAAAAAAAADz//L/AQAAAAAAAAD8//H/AAAEAAMAAAD4//L/AQAAAAAAAAD5//L/AQAAAAAAAAD6//b/AQAAAAAAAAD5//b/AQAAAAAAAAD5//X/AAAEAAYAAAD6//X/AQAAAAAAAAD6//T/AQAAAAAAAAD5//T/AAAEAAYAAAD8//D/AgAEAAMAAAD6//P/AQAAAAAAAAD4//b/AQAAAAAAAAD5//P/AAAEAAYAAAD4//P/AAAEAAYAAAD4//T/AAAEAAYAAAD4//X/AAAEAAYAAADz//P/AAAMAAQAAADz//T/AAAMAAQAAADy//f/BQALAAAAAADy//b/BQALAAAAAADy//X/BQALAAAAAADy//T/BQALAAAAAADy//P/BQALAAAAAADy//L/BQALAAAAAADy//H/BQALAAAAAAA=")
 tile_set = ExtResource("14_6tvrj")
 
 [node name="Elevation4W_Top" type="TileMapLayer" parent="TerrainLayers" unique_id=773495978]
@@ -222,13 +277,13 @@ tile_set = ExtResource("14_6tvrj")
 
 [node name="Elevation4Over" type="TileMapLayer" parent="TerrainLayers" unique_id=1421364302]
 z_index = 16
-tile_map_data = PackedByteArray("AAD4//j/AAADAAMAAAD5//f/AQAAAAAAAAD5//j/AAADAAMAAAD6//L/AQAAAAAAAAD6//f/AQAAAAAAAAD6//j/AAADAAMAAAD7//L/AQAAAAAAAAD7//P/AQAAAAAAAAD7//T/AQAAAAAAAAD7//X/AQAAAAAAAAD7//b/AQAAAAAAAAD7//f/AQAAAAAAAAD7//j/AAADAAMAAAD8//L/AAAEAAMAAAD8//P/AAAEAAMAAAD8//T/AAAEAAMAAAD8//X/AAAEAAMAAAD8//b/AAAEAAMAAAD8//f/AAAEAAMAAAD8//j/AAAEAAMAAAD4//f/AQAAAAAAAAD5//X/AAAEAAYAAAD5//T/AAAEAAYAAAD5//P/AAAEAAYAAAD4//P/AAAEAAYAAAD4//T/AAAEAAYAAAD4//X/AAAEAAYAAAA=")
+tile_map_data = PackedByteArray("AAD4//j/AAADAAMAAAD5//f/AQAAAAAAAAD5//j/AAADAAMAAAD6//L/AQAAAAAAAAD6//f/AQAAAAAAAAD6//j/AAADAAMAAAD7//L/AQAAAAAAAAD7//P/AQAAAAAAAAD7//T/AQAAAAAAAAD7//X/AQAAAAAAAAD7//b/AQAAAAAAAAD7//f/AQAAAAAAAAD7//j/AAADAAMAAAD8//L/AAAEAAMAAAD8//P/AAAEAAMAAAD8//T/AAAEAAMAAAD8//X/AAAEAAMAAAD8//b/AAAEAAMAAAD8//f/AAAEAAMAAAD8//j/AAAEAAMAAAD4//f/AQAAAAAAAAA=")
 tile_set = ExtResource("14_6tvrj")
 
 [node name="Elevation5" type="TileMapLayer" parent="TerrainLayers" unique_id=1766701536]
 z_index = 20
 z_as_relative = false
-tile_map_data = PackedByteArray("AAD1//H/AQAOAAAAAADx//D/AgAHAAQAAADx//H/AgAHAAQAAADx//L/AgAHAAQAAADx//P/AgAHAAQAAADx//T/AgAHAAQAAADx//X/AgAHAAQAAADx//b/AgAHAAQAAADx/+//AAAAAAUAAADy/+//AAAAAAUAAADz/+//AAAAAAUAAAD0/+//AAAAAAUAAAD1/+//AAAAAAUAAAD2/+//AAAAAAUAAAD3/+//AAAAAAUAAAD4/+//AAAAAAUAAAD5/+//AAAAAAUAAAD6/+//AAAAAAUAAAD7/+//AAAAAAUAAAA=")
+tile_map_data = PackedByteArray("AAD1//H/AQAOAAAAAADx//D/AAAHAAQAAADx//H/AAAHAAQAAADx//L/AAAHAAQAAADx//P/AAAHAAQAAADx//T/AAAHAAQAAADx//X/AAAHAAQAAADx//b/AAAHAAQAAADx/+//AAAAAAUAAADy/+//AAAAAAUAAADz/+//AAAAAAUAAAD0/+//AAAAAAUAAAD1/+//AAAAAAUAAAD2/+//AAAAAAUAAAD3/+//AAAAAAUAAAD4/+//AAAAAAUAAAD5/+//AAAAAAUAAAD6/+//AAAAAAUAAAD7/+//AAAAAAUAAAA=")
 tile_set = ExtResource("14_6tvrj")
 
 [node name="Elevation6" type="TileMapLayer" parent="TerrainLayers" unique_id=308874611]

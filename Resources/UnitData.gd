@@ -54,6 +54,74 @@ extends BattleActorData
 @export var granted_abilities: Array[AbilityData] = []
 
 # =============================================================================
+# CONTROL — who takes this unit's turns. Separate from `type`, which is its
+# alignment (whose side it fights on): a guest ally is PLAYER + AI.
+# =============================================================================
+enum Controller {
+	DEFAULT,	# the player if aligned with them, otherwise the AI
+	PLAYER,
+	AI,
+}
+@export var controller: Controller = Controller.DEFAULT
+
+func is_player_controlled() -> bool:
+	if controller == Controller.DEFAULT:
+		return type == BattleActorData.Type.PLAYER
+	return controller == Controller.PLAYER
+
+# =============================================================================
+# ALIGNMENT — whose side the unit is on. A NEUTRAL unit grazes, minding its own
+# business, until something makes it pick a side; if that side then attacks it,
+# it turns on everyone. Changes made in battle are undone by resolve().
+# =============================================================================
+var turned_from_neutral: bool = false	# joined a side during this battle
+var enraged: bool = false				# betrayed: attacks everyone (berserk buffs would hang off this)
+var graze_home: Variant = null			# Vector3i it wanders around while neutral
+var _authored: Array = []				# [type, controller] before any change
+
+func is_grazing() -> bool:
+	return type == BattleActorData.Type.NEUTRAL and not enraged
+
+# may this unit target `other` to harm them? (callers exclude the unit itself)
+func is_hostile_to(other: BattleActorData) -> bool:
+	if not other is UnitData:
+		return false
+	if enraged or other.enraged:
+		return true
+	return type != BattleActorData.Type.NEUTRAL and other.type != BattleActorData.Type.NEUTRAL and type != other.type
+
+# neutrals are on nobody's side, not even each other's
+func is_ally_of(other: BattleActorData) -> bool:
+	return type != BattleActorData.Type.NEUTRAL and type == other.type
+
+# join a side as an AI-run unit (the player never gets the controls)
+func join_side(side: BattleActorData.Type) -> void:
+	_remember_authored()
+	type = side
+	controller = Controller.AI
+	turned_from_neutral = true
+
+func enrage() -> void:
+	_remember_authored()
+	type = BattleActorData.Type.NEUTRAL
+	controller = Controller.AI
+	enraged = true
+
+func _remember_authored() -> void:
+	if _authored.is_empty():
+		_authored = [type, controller]
+
+# unit resources are reused between battles, so each one starts as authored
+func _restore_authored_alignment() -> void:
+	if not _authored.is_empty():
+		type = _authored[0]
+		controller = _authored[1]
+		_authored.clear()
+	turned_from_neutral = false
+	enraged = false
+	graze_home = null
+
+# =============================================================================
 # COMPUTED STATS — populated by resolve() at battle start; read during battle
 # =============================================================================
 var current_lvl: int = 1	# derived from current_exp
@@ -73,14 +141,6 @@ var speed: JobData.SpeedRank = JobData.SpeedRank.NORMAL
 var has_moved: bool = false
 var has_acted: bool = false
 #var is_dead: bool = false
-# NOTE: there used to be a separate `is_player_controlled: bool` here, checked
-# independently of `type` (inherited from BattleActorData) in a few places.
-# That was a second source of truth for the same fact — and worse, treated
-# "not player controlled" as a two-way flag, silently lumping NEUTRAL in with
-# ENEMY wherever it was read as `not is_player_controlled`. Removed; every
-# caller now checks `data.type == BattleActorData.Type.PLAYER` (or ENEMY/
-# NEUTRAL explicitly) directly against the single Type enum instead.
-
 var equipment: Array[EquipmentData] = []		# resolved flat list of equipped pieces
 var abilities: Array[AbilityData] = []			# resolved: granted + job abilities
 #var active_effects: Array[EffectInstance] = []
@@ -94,6 +154,7 @@ var abilities: Array[AbilityData] = []			# resolved: granted + job abilities
 # =============================================================================
 
 func resolve() -> void:
+	_restore_authored_alignment()
 	resolve_equipment()
 	resolve_abilities()
 	resolve_stats()
@@ -149,7 +210,8 @@ func resolve_stats() -> void:
 	current_mp = max_mp
 
 	move_range = base_move_range + (job.move_range_bonus if job else 0)
-	jump_height = base_jump_height + (job.jump_height_bonus if job else 0)
+	# nobody jumps less than one level: it's what gets a unit out of water
+	jump_height = maxi(1, base_jump_height + (job.jump_height_bonus if job else 0))
 	speed = job.speed_rank if job else JobData.SpeedRank.NORMAL
 	
 	elemental_weaknesses.clear()
@@ -262,6 +324,11 @@ func get_ai_profile() -> AIProfile:
 	if job != null and job.ai_profile != null:
 		return job.ai_profile
 	return null  # brain falls back to a default profile
+
+func get_caster_volley_frames(anim: AbilityData.UnitAnimation) -> PackedInt32Array:
+	if job == null:
+		return PackedInt32Array()
+	return job.caster_volley_frames.get(anim, PackedInt32Array())
 
 func get_caster_impact_frame(anim: AbilityData.UnitAnimation) -> int:
 	if caster_impact_frame_overrides.has(anim):

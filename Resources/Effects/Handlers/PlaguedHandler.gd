@@ -19,6 +19,7 @@ func get_effect_config() -> EffectConfig:
 	config.spreads_to_occupants = true
 	config.deals_damage = true
 	config.damage_multiplier = 0.25
+	config.element = ElementData.Element.DISEASE
 	config.converts_terrain = BattleTileData.TerrainType.PLAGUE
 	config.converts_on_threshold = true
 	return config

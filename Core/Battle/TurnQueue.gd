@@ -4,18 +4,22 @@ extends Node
 var _queue: Array = []
 var _player_units: Array[BattleActor] = []
 var _enemy_units: Array[BattleActor] = []
+var _neutral_units: Array[BattleActor] = []
 
-func setup(player_units: Array[BattleActor], enemy_units: Array[BattleActor]) -> void:
+func setup(player_units: Array[BattleActor], enemy_units: Array[BattleActor], neutral_units: Array[BattleActor] = []) -> void:
+	_neutral_units = neutral_units
 	_player_units = player_units
 	_enemy_units = enemy_units
 	_queue = determine_turn_order()
 	
 	BattleManager.turn_ended.connect(_on_turn_ended)
+	BattleEvents.unit_attacked.connect(_on_unit_attacked)
 
 func reset() -> void:
 	_queue.clear()
 	_player_units.clear()
 	_enemy_units.clear()
+	_neutral_units.clear()
 
 # Speed-rank ordering: all FAST units act before all NORMAL units, which act
 # before all SLOW units. Order within a rank is randomized each battle.
@@ -27,7 +31,7 @@ func determine_turn_order() -> Array:
 		JobData.SpeedRank.NORMAL: [],
 		JobData.SpeedRank.SLOW: [],
 	}
-	for unit in _player_units + _enemy_units:
+	for unit in _player_units + _enemy_units + _neutral_units:
 		buckets[unit.data.speed].append(unit)
 
 	var turn_queue: Array = []
@@ -82,19 +86,12 @@ func get_all_living_players() -> Array[Unit]:
 				break
 	return living_players
 
+# who must fall to win: the enemy side, plus any neutral gone berserk (a
+# grazing one is no one's enemy)
 func get_all_living_enemies() -> Array[Unit]:
 	var living_enemies: Array[Unit] = []
-	for unit in _queue:
-		if not (unit is Unit):
-			continue
-		if unit.data.is_dead:
-			continue
-		var is_player := false
-		for player in _player_units:
-			if player == unit:
-				is_player = true
-				break
-		if not is_player:
+	for unit in get_all_living_units():
+		if _enemy_units.has(unit) or unit.data.enraged:
 			living_enemies.append(unit)
 	return living_enemies
 
@@ -110,3 +107,47 @@ func get_all_player_units() -> Array[BattleActor]:
 
 func get_all_enemy_units() -> Array[BattleActor]:
 	return _enemy_units
+
+func get_all_neutral_units() -> Array[BattleActor]:
+	return _neutral_units
+
+# =============================================================================
+# ALIGNMENT
+# =============================================================================
+
+# puts a unit on a side (or back to neutral). The hook for anything that wins a
+# unit over: provocation below, and later, taming-style support abilities.
+func change_alignment(unit: Unit, side: BattleActorData.Type) -> void:
+	unit.data.join_side(side)
+	_move_to_list(unit)
+
+func enrage(unit: Unit) -> void:
+	unit.data.enrage()
+	_move_to_list(unit)
+
+# a grazing neutral sides against whoever attacks it; a unit won over that way
+# turns on everyone if its own side attacks it
+func _on_unit_attacked(target: Unit, attacker: Unit) -> void:
+	if target == attacker or target.data.is_dead:
+		return
+	if target.data.is_grazing():
+		match attacker.data.type:
+			BattleActorData.Type.PLAYER:
+				change_alignment(target, BattleActorData.Type.ENEMY)
+			BattleActorData.Type.ENEMY:
+				change_alignment(target, BattleActorData.Type.PLAYER)
+	elif target.data.turned_from_neutral and target.data.is_ally_of(attacker.data):
+		enrage(target)
+
+func _move_to_list(unit: Unit) -> void:
+	for list in [_player_units, _enemy_units, _neutral_units]:
+		list.erase(unit)
+	match unit.data.type:
+		BattleActorData.Type.PLAYER:
+			_player_units.append(unit)
+		BattleActorData.Type.ENEMY:
+			_enemy_units.append(unit)
+		BattleActorData.Type.NEUTRAL:
+			_neutral_units.append(unit)
+	DebugLog.battle_state("%s is now %s%s" % [unit.data.name, BattleActorData.Type.keys()[unit.data.type], " (enraged)" if unit.data.enraged else ""])
+	BattleEvents.alignment_changed.emit(unit)

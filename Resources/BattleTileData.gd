@@ -19,6 +19,9 @@ enum TerrainType {
 @export var terrain_type: TerrainType = TerrainType.NORMAL
 @export var elevation: int = 0
 @export var is_walkable: bool = false
+# pixels this tile's surface sits below full ground (a half step), from the
+# TileSet's "surface_drop" data. An object top takes its object's footing
+var surface_drop: int = 0
 
 # Runtime only — not exported, not saved
 var unit_ref: BattleActor = null
@@ -49,6 +52,19 @@ var object_base: Vector3i = Vector3i.ZERO
 # ice at runtime) never caches, so it melts to this default — grass. General,
 # not ice-specific: any reversible terrain effect uses the same slot.
 var base_terrain_type: TerrainType = TerrainType.GRASS
+
+# how far below full ground an actor here stands: half-step water is waded
+# into, everything else (frozen water too) is stood on
+func stand_drop() -> int:
+	if surface_drop > 0 and terrain_type == TerrainType.WATER and not is_object_top:
+		return surface_drop + Constants.WATER_WADE_DEPTH
+	return surface_drop
+
+# how high an actor here stands, in elevation levels: a half step is half a
+# level down, wading a full one. The cell's z stays its address on the grid;
+# movement, ability and AI rules compare this instead
+func height() -> float:
+	return elevation - stand_drop() / float(Constants.TILE_ORIGIN_OFFSET)
 
 # Changes the tile's terrain. A REVERSIBLE change first caches the current
 # terrain as the fallback — unless it's already that type, so a redundant

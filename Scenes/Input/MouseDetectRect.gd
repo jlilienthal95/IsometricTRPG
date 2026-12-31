@@ -99,7 +99,7 @@ func _player_controls_camera() -> bool:
 	var unit = BattleManager.active_unit
 	if unit == null or not unit is Unit:
 		return false
-	return unit.data.type == BattleActorData.Type.PLAYER
+	return unit.data.is_player_controlled()
 
 func _pan_key_just_pressed() -> bool:
 	for action in PAN_ACTIONS:

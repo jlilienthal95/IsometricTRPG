@@ -28,6 +28,5 @@ func on_unit_turn_end(unit: Unit, instance: EffectInstance, context: EffectConte
 	var tile = context.grid.get_tile(unit.grid_position)
 	if tile == null or not tile.has_effect(EFFECT):
 		return
-	var base_amount = int(Constants.BASE_DAMAGE_UNIT * TICK_DAMAGE_MULTIPLIER)
-	var damage = EffectDamageResolver.resolve(unit, EFFECT, base_amount)
+	var damage = EffectDamageResolver.resolve(unit, EFFECT, TICK_DAMAGE_MULTIPLIER, ElementData.Element.FIRE)
 	await context.executor.apply_damage(unit, damage)	# staged by the director like every effect hit

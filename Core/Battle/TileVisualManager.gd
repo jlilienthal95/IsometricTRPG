@@ -30,16 +30,14 @@ const TERRAIN_CONVERSION_TILES: Dictionary = {
 }
 
 const LIGHT_Y_OFFSET: float = -8.0
-const LIGHT_SCALE: float = 1.0
-const PULSE_ENERGY_MIN: float = 1.0
-const PULSE_ENERGY_MAX: float = 3.5
-const PULSE_DURATION: float = 0.6
-const COLOR_CYCLE_DURATION: float = 1.2
+const FADE_IN_SECONDS: float = 0.4	# direction arrows fading in and out
 
 var _terrain_layers: Node2D = null
 var _grid: BattleGrid = null
 # only used for highlight_z, so force arrows share the overlay z-tier order
 var _highlight_manager: HighlightManager = null
+# the crisp front of half-step tiles
+var _pit_edges: PitEdges = null
 
 # directional force arrows (wind/magnetics), keyed per cell like _effect_lights
 # so a tile refresh updates just its own arrow. Cell -> arrow Node2D.
@@ -61,6 +59,16 @@ func setup(grid: BattleGrid, terrain_layers: Node2D, highlight_manager: Highligh
 	_grid = grid
 	_terrain_layers = terrain_layers
 	_highlight_manager = highlight_manager
+	# Godot lets only 16 lights touch one drawn item, and a layer draws its
+	# tiles in 16x16 blocks: past 16 lit tiles in a block the rest went dark.
+	# One tile per item keeps each within the limit
+	if _terrain_layers != null:
+		for layer in _terrain_layers.get_children():
+			if layer is TileMapLayer:
+				layer.rendering_quadrant_size = 1
+	_pit_edges = PitEdges.new()
+	add_child(_pit_edges)
+	_pit_edges.setup(grid)
 
 # =============================================================================
 # DIRECTIONAL FORCE INDICATORS (wind / magnetics)
@@ -83,9 +91,20 @@ func _refresh_direction_indicator(tile: BattleTileData) -> void:
 			directional = instance
 			break
 
-	_remove_direction_indicator(tile.cell)	# clear any stale arrow first
 	if directional == null:
+		_remove_direction_indicator(tile.cell)
 		return
+	# refresh() runs on every occupancy change: an arrow that's still right is
+	# left alone, so it doesn't restart its fade each time
+	var key := [directional.effect_id, directional.direction]
+	var current = _effect_direction_indicators.get(tile.cell)
+	if current != null and current.get_meta("key") == key:
+		current.z_index = DepthOrder.tile_effect_z(_grid, tile.cell)
+		for child in current.get_children():
+			if child is WindDrift:
+				child.set_front_z(DepthOrder.floating_z(_grid, tile.cell))
+		return
+	_remove_direction_indicator(tile.cell)
 
 	var cell := tile.cell
 	var arrow := DirectionArrow.new()
@@ -96,18 +115,59 @@ func _refresh_direction_indicator(tile: BattleTileData) -> void:
 	if DRIFTING_EFFECTS.has(directional.effect_id):
 		var drift := WindDrift.new()
 		drift.setup(directional.direction, get_effect_color(directional.effect_id))
+		drift.set_front_z(DepthOrder.floating_z(_grid, cell))
 		arrow.add_child(drift)
 	# onto the middle of the tile face (_cell_to_world sits near the diamond's
 	# bottom), on a whole pixel so the art stays crisp; the arrow draws its own
 	# heading, nothing is rotated
 	arrow.global_position = (_cell_to_world(cell) + Vector2(0, -(Constants.TILE_ORIGIN_OFFSET / 2))).round()
-	arrow.z_index = DepthOrder.floating_z(_grid, cell)	# over units and shadows
+	arrow.z_index = DepthOrder.tile_effect_z(_grid, cell)	# behind units and objects, like other tile effects
+	arrow.set_meta("key", key)
+	arrow.modulate.a = 0.0
+	arrow.create_tween().tween_property(arrow, "modulate:a", EffectVisualStyle.ARROW_OPACITY, FADE_IN_SECONDS)
 	_effect_direction_indicators[cell] = arrow
 
 func _remove_direction_indicator(cell: Vector3i) -> void:
 	if _effect_direction_indicators.has(cell):
-		_effect_direction_indicators[cell].queue_free()
+		var arrow: Node2D = _effect_direction_indicators[cell]
 		_effect_direction_indicators.erase(cell)
+		var tween := arrow.create_tween()
+		tween.tween_property(arrow, "modulate:a", 0.0, FADE_IN_SECONDS)
+		tween.tween_callback(arrow.queue_free)
+
+# =============================================================================
+# REFLECTED GLOW — whoever occupies a lit tile is lit from below in step with it.
+# Read from the grid every frame, so walking, slides, expiry and death need no
+# hooks of their own.
+# =============================================================================
+
+var _glowing: Dictionary = {}	# BattleActor -> true while it has any glow
+
+func _process(delta: float) -> void:
+	if _grid == null:
+		return
+	var underfoot := {}		# BattleActor -> the light of its tile
+	for cell in _effect_lights:
+		var tile := _grid.get_tile(cell)
+		if tile == null:
+			continue
+		var actor: BattleActor = tile.object_ref if tile.object_ref != null else tile.unit_ref
+		if actor != null:
+			underfoot[actor] = _effect_lights[cell]
+			_glowing[actor] = true
+	for actor in _glowing.keys():
+		if not is_instance_valid(actor):
+			_glowing.erase(actor)
+			continue
+		var light: PointLight2D = underfoot.get(actor)
+		var color := Color.BLACK
+		var strength := 0.0
+		if light != null:
+			color = light.color
+			var pulse := clampf(inverse_lerp(EffectVisualStyle.GLOW_ENERGY_MIN, EffectVisualStyle.GLOW_ENERGY_MAX, light.energy), 0.0, 1.0)
+			strength = EffectVisualStyle.ACTOR_GLOW * lerpf(EffectVisualStyle.ACTOR_GLOW_PULSE_FLOOR, 1.0, pulse)
+		if not actor.follow_ground_glow(color, strength, delta):
+			_glowing.erase(actor)
 
 # =============================================================================
 # EFFECT VISUALS
@@ -116,7 +176,6 @@ func _remove_direction_indicator(cell: Vector3i) -> void:
 func refresh(tile: BattleTileData) -> void:
 	_refresh_tile_effect_visuals(tile)
 	_refresh_terrain_visual(tile)
-	_refresh_tile_occupancy(tile)
 	_refresh_direction_indicator(tile)
 	
 func _refresh_tile_effect_visuals(tile: BattleTileData) -> void:
@@ -139,27 +198,48 @@ func _refresh_terrain_visual(tile: BattleTileData) -> void:
 	var cell_2d = Vector2i(tile.cell.x, tile.cell.y)
 	var source_id := tile.atlas_source_id
 	var coords := tile.atlas_coords
-	if TERRAIN_CONVERSION_TILES.has(tile.terrain_type):
+	var atlas := layer.tile_set.get_source(source_id) as TileSetAtlasSource
+	var authored_terrain: int = atlas.get_tile_data(coords, 0).get_custom_data("terrain_type")
+	if TERRAIN_CONVERSION_TILES.has(tile.terrain_type) and tile.terrain_type != authored_terrain:
 		source_id = TERRAIN_CONVERSION_TILES[tile.terrain_type][0]
 		coords = TERRAIN_CONVERSION_TILES[tile.terrain_type][1]
+	# conversion art is full height: on a half-step tile draw it lowered
+	var alternative := 0
+	if tile.surface_drop > 0 and coords != tile.atlas_coords:
+		alternative = _lowered_tile(layer.tile_set, source_id, coords, tile.surface_drop)
 	# refresh() runs on every occupancy change, so skip the write when the
 	# layer already shows this tile
-	if layer.get_cell_source_id(cell_2d) == source_id and layer.get_cell_atlas_coords(cell_2d) == coords:
+	if layer.get_cell_source_id(cell_2d) == source_id and layer.get_cell_atlas_coords(cell_2d) == coords \
+			and layer.get_cell_alternative_tile(cell_2d) == alternative:
 		return
-	layer.set_cell(cell_2d, source_id, coords)
+	layer.set_cell(cell_2d, source_id, coords, alternative)
+	if tile.surface_drop > 0:
+		_pit_edges.rebuild(tile)
+		_resettle_occupant(tile)
+
+# a copy of a tile that draws `drop` pixels lower, made on first use
+func _lowered_tile(tile_set: TileSet, source_id: int, coords: Vector2i, drop: int) -> int:
+	var atlas := tile_set.get_source(source_id) as TileSetAtlasSource
+	var id := 100 + drop
+	if not atlas.has_alternative_tile(coords, id):
+		atlas.create_alternative_tile(coords, id)
+		var full := atlas.get_tile_data(coords, 0)
+		var lowered := atlas.get_tile_data(coords, id)
+		lowered.texture_origin = full.texture_origin - Vector2i(0, drop)
+		lowered.y_sort_origin = full.y_sort_origin
+		for layer in tile_set.get_custom_data_layers_count():
+			lowered.set_custom_data_by_layer_id(layer, full.get_custom_data_by_layer_id(layer))
+	return id
+
+# frozen water is stood on, thawed water waded into
+func _resettle_occupant(tile: BattleTileData) -> void:
+	var actor: BattleActor = tile.object_ref if tile.object_ref != null else tile.unit_ref
+	if actor == null:
+		return
+	var feet := _cell_to_world(tile.cell) + Vector2(0, tile.stand_drop() - tile.surface_drop - LIGHT_Y_OFFSET - Constants.TILE_ORIGIN_OFFSET)
+	actor.create_tween().tween_property(actor, "global_position", feet, 0.2)
+	actor.refresh_footing()
 		
-func _refresh_tile_occupancy(tile: BattleTileData) -> void:
-	if not _effect_sprites.has(tile.cell):
-		return
-	var has_visual_effect = not _effect_sprites[tile.cell].is_empty()
-	for effect_id in _effect_sprites[tile.cell]:
-		var scene = _effect_sprites[tile.cell][effect_id]
-		if scene.has_method("set_occupied"):
-			scene.set_occupied(tile.unit_ref != null)
-
-	if tile.unit_ref != null and has_visual_effect:
-		await tile.unit_ref.set_effect_alpha(Constants.UNIT_ALPHA_FADE)
-
 func _update_effect_light(tile: BattleTileData) -> void:
 	# kill existing tweens for this cell
 	if _effect_tweens.has(tile.cell):
@@ -187,16 +267,16 @@ func _update_effect_light(tile: BattleTileData) -> void:
 		return
 
 	# start pulse tween
-	var pulse_tween = get_tree().create_tween().set_loops()
-	pulse_tween.tween_property(light, "energy", PULSE_ENERGY_MAX, PULSE_DURATION)
-	pulse_tween.tween_property(light, "energy", PULSE_ENERGY_MIN, PULSE_DURATION)
+	var pulse_tween = light.create_tween().set_loops()
+	pulse_tween.tween_property(light, "energy", EffectVisualStyle.GLOW_ENERGY_MAX, EffectVisualStyle.GLOW_PULSE_SECONDS)
+	pulse_tween.tween_property(light, "energy", EffectVisualStyle.GLOW_ENERGY_MIN, EffectVisualStyle.GLOW_PULSE_SECONDS)
 	_effect_tweens[tile.cell].append(pulse_tween)
 
 	# start color cycle tween if multiple effects
 	if colors.size() > 1:
-		var color_tween = get_tree().create_tween().set_loops()
+		var color_tween = light.create_tween().set_loops()
 		for color in colors:
-			color_tween.tween_property(light, "color", color, COLOR_CYCLE_DURATION)
+			color_tween.tween_property(light, "color", color, EffectVisualStyle.GLOW_COLOR_SECONDS)
 		_effect_tweens[tile.cell].append(color_tween)
 	else:
 		light.color = colors[0]
@@ -204,22 +284,11 @@ func _update_effect_light(tile: BattleTileData) -> void:
 func _create_light(cell: Vector3i) -> PointLight2D:
 	var world_pos = _cell_to_world(cell)
 
-	var gradient = Gradient.new()
-	gradient.set_color(0, Color.WHITE)
-	gradient.set_color(1, Color.BLACK)
-	var tex = GradientTexture2D.new()
-	tex.gradient = gradient
-	tex.fill = GradientTexture2D.FILL_RADIAL
-	tex.fill_from = Vector2(0.5, 0.5)
-	tex.fill_to = Vector2(1.0, 0.5)
-	tex.width = 32
-	tex.height = 32
-
 	var light = PointLight2D.new()
 	light.global_position = world_pos
 	light.texture = load("res://Assets/Sprites/Tilesets/DiamondHighlight_Blue.png")
-	light.texture_scale = LIGHT_SCALE
-	light.energy = PULSE_ENERGY_MIN
+	light.texture_scale = EffectVisualStyle.GLOW_SCALE
+	light.energy = EffectVisualStyle.GLOW_ENERGY_MIN
 	light.blend_mode = Light2D.BLEND_MODE_ADD
 	light.z_index = DepthOrder.light_z(cell)
 	add_child(light)
@@ -242,6 +311,9 @@ func _cell_to_world(cell: Vector3i) -> Vector2:
 		return Vector2.ZERO
 	var world = layer.to_global(layer.map_to_local(Vector2i(cell.x, cell.y)))
 	world.y += LIGHT_Y_OFFSET
+	var tile: BattleTileData = _grid.get_tile(cell)
+	if tile != null:
+		world.y += tile.surface_drop
 	return world
 
 func play_effect_apply_animation(tile: BattleTileData, effect_id: EffectId.Id) -> void:

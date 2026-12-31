@@ -16,8 +16,10 @@ const SKIP := ["res://addons", "res://Tools", "res://.godot"]
 # Known-broken resources, listed (not silently skipped) so every run shows them.
 # Anything broken that ISN'T listed here fails the suite.
 const KNOWN_STALE := {
-	"res://Assets/Sprites/Tilesets/isoTiles.tres": "its texture Isometric_MedievalFantasy_Tiles.png was deleted (56d94ff); only the old testmap/game scenes use it",
-	"res://Assets/Sprites/Tilesets/isoTilesMid.tres": "same deleted texture as isoTiles.tres",
+	"res://Assets/Sprites/Tilesets/isoTiles.tres": "old prototype map on a tileset whose texture was deleted (56d94ff); nothing uses it",
+	"res://Assets/Sprites/Tilesets/isoTilesMid.tres": "old prototype map on a tileset whose texture was deleted (56d94ff); nothing uses it",
+	"res://Scenes/Battle/Maps/testmap.tscn": "old prototype map on a tileset whose texture was deleted (56d94ff); nothing uses it",
+	"res://Scenes/game.tscn": "old prototype map on a tileset whose texture was deleted (56d94ff); nothing uses it",
 }
 
 func _init() -> void:

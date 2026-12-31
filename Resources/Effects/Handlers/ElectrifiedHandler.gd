@@ -17,5 +17,7 @@ func get_effect_config() -> EffectConfig:
 	config.decrement_before_propagation = true
 	config.spreads_to_occupants = true
 	config.damage_multiplier = 0.4
+	config.element = ElementData.Element.ELECTRICITY
+	config.deals_damage = true
 	config.min_ticks_before_spread = 0
 	return config

@@ -10,16 +10,18 @@ signal center_camera_called
 signal waypoint_placed(cell: Vector2i)
 
 var _reference_layer: TileMapLayer = null
+var _grid: BattleGrid = null
 var _last_hovered_cell: Vector2i = Vector2i(-999, 999)
 
-func setup(reference_layer: TileMapLayer) -> void:
+func setup(reference_layer: TileMapLayer, grid: BattleGrid = null) -> void:
 	_reference_layer = reference_layer
+	_grid = grid
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _reference_layer == null:
 		return
 	if not BattleManager.active_unit == null:
-		if event is InputEventMouseMotion and BattleManager.active_unit.data.type == BattleActorData.Type.PLAYER:
+		if event is InputEventMouseMotion and BattleManager.active_unit.data.is_player_controlled():
 			var cell = _get_cell_under_mouse()
 			if cell != _last_hovered_cell:
 				_last_hovered_cell = cell
@@ -40,6 +42,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _get_cell_under_mouse() -> Vector2i:
 	var mouse_pos = get_mouse_global_pos()
+	if _grid != null:
+		return _grid.pick_cell(_reference_layer, mouse_pos)
 	var local_pos = _reference_layer.to_local(mouse_pos)
 	local_pos.y += Constants.TILE_ORIGIN_OFFSET  # offset upward to account for bottom origin
 	return _reference_layer.local_to_map(local_pos)

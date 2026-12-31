@@ -58,6 +58,8 @@ func create_tile(c: Vector2i, tilemap: TileMapLayer, elevation: int) -> BattleTi
 		tile.atlas_source_id = tilemap.get_cell_source_id(c)
 		tile.atlas_coords = tilemap.get_cell_atlas_coords(c)
 		tile.source_layer = tilemap
+		if tilemap.tile_set.has_custom_data_layer_by_name("surface_drop"):
+			tile.surface_drop = tile_data.get_custom_data("surface_drop")
 		return tile
 
 # registers a single tile in the logical grid. Public so tests and future
@@ -226,6 +228,7 @@ func _add_object_top(object: BattleObject, base: Vector3i) -> void:
 	top_tile.terrain_type = base_tile.terrain_type if base_tile != null else BattleTileData.TerrainType.GRASS
 	top_tile.is_object_top = true	# overlays here must draw above the object
 	top_tile.object_base = base		# ...and stay in the object's occlusion band
+	top_tile.surface_drop = base_tile.stand_drop() if base_tile != null else 0
 	add_tile(_object_top_cell(object, base), top_tile)
 
 # Removes the object's stand-on tile. Returns the unit standing on it (or null),
@@ -244,7 +247,10 @@ func _remove_object_top(object: BattleObject, base: Vector3i) -> BattleActor:
 # route through here so occupancy bookkeeping can never diverge by actor type.
 # Returns the rider (a unit carried along on a walkable object's top) when the
 # move relocated one, else null — so the mover can tween the rider in sync.
-func move_actor(actor, from: Vector3i, to: Vector3i) -> BattleActor:
+# pass_through: a unit walking through an occupied cell (an ally's). It takes the
+# position but not the tile, which stays the occupant's; its mover must not leave
+# it there (see UnitMover).
+func move_actor(actor, from: Vector3i, to: Vector3i, pass_through := false) -> BattleActor:
 	var from_tile = get_tile(from)
 	var to_tile = get_tile(to)
 	if from_tile == null or to_tile == null:
@@ -253,11 +259,18 @@ func move_actor(actor, from: Vector3i, to: Vector3i) -> BattleActor:
 
 	var rider: BattleActor = null
 	if actor is Unit:
-		if to_tile.unit_ref != null:
+		if pass_through and to_tile.unit_ref != null and to_tile.unit_ref != actor:
+			actor.grid_position = to
+			if from_tile.unit_ref == actor:
+				from_tile.unit_ref = null
+				tile_occupancy_changed.emit(from_tile, actor, false)
+			return null
+		if to_tile.unit_ref != null and to_tile.unit_ref != actor:
 			push_error("Tried to move unit to occupied cell: " + str(to))
 			return null
+		if from_tile.unit_ref == actor:	# not when stepping off an ally's tile
+			from_tile.unit_ref = null
 		to_tile.unit_ref = actor
-		from_tile.unit_ref = null
 	elif actor is BattleObject:
 		if to_tile.object_ref != null:
 			push_error("Tried to move object to object-occupied cell: " + str(to))
@@ -415,3 +428,29 @@ func get_all_affected_with_effect(effect_id: EffectId.Id) -> Dictionary:
 		"units": get_units_with_effect(effect_id),
 		"objects": get_objects_with_effect(effect_id),
 	}
+
+# The 2D cell drawn under a world point. Full tiles stand in front of the sunk
+# ones behind them, so they win; failing that, a half-step surface is tried.
+func pick_cell(layer: TileMapLayer, world_pos: Vector2) -> Vector2i:
+	var local := layer.to_local(world_pos)
+	local.y += Constants.TILE_ORIGIN_OFFSET
+	var cell := layer.local_to_map(local)
+	var tile := get_tile_at_highest_elevation(cell)
+	if tile != null and tile.surface_drop == 0:
+		return cell
+	local.y -= Constants.HALF_STEP_PX
+	var low := layer.local_to_map(local)
+	var sunk := get_tile_at_highest_elevation(low)
+	return low if sunk != null and sunk.surface_drop > 0 else cell
+
+# height of whoever stands at cell (see BattleTileData.height). An object top
+# follows the tile under its object, even if that froze or thawed since
+func height(cell: Vector3i) -> float:
+	var tile := get_tile(cell)
+	if tile == null:
+		return cell.z
+	if tile.is_object_top:
+		var base := get_tile(tile.object_base)
+		var drop: int = base.stand_drop() if base != null else 0
+		return cell.z - drop / float(Constants.TILE_ORIGIN_OFFSET)
+	return tile.height()

@@ -69,7 +69,7 @@ func refresh() -> void:
 # button states always mirror the data without manual refresh calls scattered
 # around the codebase
 func on_turn_changed(unit: Unit) -> void:
-	if unit.data.type == BattleActorData.Type.PLAYER:
+	if unit.data.is_player_controlled():
 		show()
 		if _active_unit != null:
 			if _active_unit.move_consumed.is_connected(refresh):

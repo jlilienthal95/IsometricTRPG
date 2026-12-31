@@ -109,6 +109,23 @@ func _cancel_zoom() -> void:
 		zoom_settled.emit()
 	
 	
+const FRAME_MIN_ZOOM := 0.6				# wider would show past the background
+const FRAME_MARGIN := Vector2(64, 72)	# room around the points for the sprites
+
+# centres on the points and zooms out until they all show. False if even the
+# widest zoom can't hold them
+func frame(points: Array[Vector2]) -> bool:
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	var needed := bounds.size + FRAME_MARGIN
+	var view := get_viewport_rect().size
+	var fit := minf(view.x / needed.x, view.y / needed.y)
+	var amount := clampf(fit, FRAME_MIN_ZOOM, 1.0)
+	_tween_zoom(Vector2(amount, amount), pan_speed)	# alongside the pan
+	await pan_to(bounds.get_center())
+	return fit >= FRAME_MIN_ZOOM
+
 func zoom_in() -> void:
 	await _tween_zoom(Vector2(1.5, 1.5), 0.3)
 
@@ -124,5 +141,6 @@ func zoom_reset() -> void:
 # =============================================================================
 
 func play_shake() -> void:
+	cam_animation_player.stop()	# a new impact restarts a shake still running
 	cam_animation_player.play("shake")
 	await cam_animation_player.animation_finished

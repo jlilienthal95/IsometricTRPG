@@ -20,6 +20,7 @@ const CONSIDERATIONS: Array[GDScript] = [
 	preload("res://Core/AI/Considerations/KillPotential.gd"),
 	preload("res://Core/AI/Considerations/ResourceEfficiency.gd"),
 	preload("res://Core/AI/Considerations/TargetWeakness.gd"),
+	preload("res://Core/AI/Considerations/TravelRisk.gd"),
 ]
 # --- AUTO-GENERATED CONSIDERATIONS LIST END ---
 
@@ -34,7 +35,21 @@ var _action_scorer: ActionScorer = null
 
 # delay inserted between each simulated input step (move select -> hover ->
 # confirm, etc) so an AI turn is watchable rather than instant
-const DEFAULT_DELAY: float = 1.5
+const DEFAULT_DELAY: float = 1.125
+# pause after the last action, before the turn is handed on
+const END_TURN_DELAY: float = 3.75
+
+# how likely a decision is to come from the [worst, middle, best] third of the
+# ranked actions. Each unit mostly plays to its intelligence, and now and then
+# does better or worse
+const TIER_ODDS := {
+	AIProfile.Intelligence.DUMB: [0.75, 0.2, 0.05],
+	AIProfile.Intelligence.NORMAL: [0.2, 0.6, 0.2],
+	AIProfile.Intelligence.SMART: [0.05, 0.2, 0.75],
+}
+
+# how far (in tiles) a grazing neutral strays from where it started
+const GRAZE_RADIUS: int = 3
 
 # =============================================================================
 # SETUP
@@ -63,10 +78,10 @@ func _setup_action_scorer() -> ActionScorer:
 # TURN FLOW
 # =============================================================================
 
-# any unit that isn't player-controlled (ENEMY or NEUTRAL — see
-# BattleActorData.Type) gets its turn driven by this brain
+# any unit the player doesn't control gets its turn driven by this brain,
+# whichever side it's on (see UnitData.controller)
 func _on_active_unit_changed(actor: Unit) -> void:
-	if actor.data.type != BattleActorData.Type.PLAYER:
+	if not actor.data.is_player_controlled():
 		await _take_turn(actor)
 
 func _take_turn(actor: Unit) -> void:
@@ -84,6 +99,10 @@ func _take_turn(actor: Unit) -> void:
 	if actions.is_empty():
 		BattleManager.end_turn()
 		return
+
+	# nothing tells one quiet patch of grass from another: break ties at random
+	if actor.data.is_grazing():
+		actions.shuffle()
 
 	# 2. score every remaining candidate via weighted Considerations
 	_score_actions(actions)
@@ -104,12 +123,10 @@ func _score_actions(actions: Array[ActionCandidate]) -> void:
 # Candidates are assumed pre-sorted worst -> best by score (ActionScorer's
 # contract). Intelligence doesn't change WHETHER a unit attacks — if any
 # ability-attached candidate exists, one is always chosen over a move-only
-# candidate. What Intelligence changes is HOW GOOD the chosen action is:
-# the sorted pool is split into as many equal buckets as there are
-# Intelligence ranks, DUMB draws from the worst bucket, SMART from the best,
-# and within its bucket a unit still picks randomly among the top 3 rather
-# than always the single best — so same-intelligence units don't all play
-# identically.
+# candidate. What Intelligence changes is HOW GOOD the chosen action tends to
+# be: the sorted pool is split into thirds, each decision rolls which third to
+# draw from (TIER_ODDS), and within it a unit picks randomly among the top 3 —
+# so same-intelligence units don't all play identically.
 # =============================================================================
 
 func _choose_action(actions: Array[ActionCandidate], intelligence: AIProfile.Intelligence) -> ActionCandidate:
@@ -126,20 +143,17 @@ func _choose_action(actions: Array[ActionCandidate], intelligence: AIProfile.Int
 		return pool[pool.size() - 1]
 
 	var split = split_array(pool, AIProfile.Intelligence.keys().size())
-	match intelligence:
-		AIProfile.Intelligence.DUMB:
-			# worst bucket (split[0]) — pick randomly among its best 3
-			var possible = split[0].slice(-3)
-			return possible[randi_range(0, possible.size() - 1)]
-		AIProfile.Intelligence.NORMAL:
-			var possible = split[1].slice(-3)
-			return possible[randi_range(0, possible.size() - 1)]
-		AIProfile.Intelligence.SMART:
-			# best bucket (split[2]) — pick randomly among its best 3
-			var possible = split[2].slice(-3)
-			return possible[randi_range(0, possible.size() - 1)]
-		_:
-			return pool[0]
+	var possible = split[_roll_tier(intelligence, randf())].slice(-3)
+	return possible[randi_range(0, possible.size() - 1)]
+
+# which third (0 worst, 2 best) a roll of 0..1 lands in
+static func _roll_tier(intelligence: AIProfile.Intelligence, roll: float) -> int:
+	var odds: Array = TIER_ODDS[intelligence]
+	for tier in odds.size() - 1:
+		roll -= odds[tier]
+		if roll < 0.0:
+			return tier
+	return odds.size() - 1
 
 # =============================================================================
 # EXECUTION — replays the chosen action through BattleManager's real state
@@ -157,11 +171,16 @@ func _execute_action(actor: Unit, action: ActionCandidate) -> void:
 		await _execute_ability(actor, action)
 
 	# TODO: replace with signal-driven end — listen for move_consumed + ability_consumed
-	await get_tree().create_timer(5).timeout
-	BattleManager.end_turn()
+	await get_tree().create_timer(END_TURN_DELAY).timeout
+	# a unit that died acting has already had its turn passed on: ending "the
+	# turn" now would end someone else's
+	if BattleManager.active_unit == actor:
+		BattleManager.end_turn()
 
 func _execute_move(actor: Unit, action: ActionCandidate) -> void:
-	if actor.can_move():
+	# staying put is no move at all. And the tile was chosen before anything this
+	# turn's ability did (ice, a shove), so it may no longer be a legal one
+	if not BattleManager.battle_over and actor.can_move() and _can_still_move_to(actor, action.move_cell):
 		await _add_delay(DEFAULT_DELAY)
 		BattleManager.change_state(BattleManager.BattleState.MOVE_SELECT)
 		await _add_delay(DEFAULT_DELAY)
@@ -170,8 +189,18 @@ func _execute_move(actor: Unit, action: ActionCandidate) -> void:
 		await BattleManager.confirm_move(action.move_cell)
 		_simulate_cell_hover(actor.grid_position)
 
+func _can_still_move_to(actor: Unit, cell: Vector3i) -> bool:
+	var reachable := ActionEnumerator.get_reachable_tiles(actor, _grid.get_tile(actor.grid_position), _pathfinder)
+	return reachable.get(cell, false)
+
 func _execute_ability(actor: Unit, action: ActionCandidate) -> void:
-	if actor.can_act() and action.ability != null:
+	if not BattleManager.battle_over and actor.can_act() and action.ability != null:
+		# the plan was made before this turn's move, which may have shifted the
+		# board (wind carrying off the target): aim again if it no longer holds
+		if not _still_worth_casting(actor, action):
+			action = _choose_new_cast(actor)
+			if action == null:
+				return
 		await _add_delay(DEFAULT_DELAY)
 		BattleManager.change_state(BattleManager.BattleState.ABILITIES_SELECT)
 		BattleManager.select_ability(action.ability)
@@ -179,8 +208,38 @@ func _execute_ability(actor: Unit, action: ActionCandidate) -> void:
 		_simulate_cell_hover(action.target_cell)
 		await _add_delay(DEFAULT_DELAY)
 		await BattleManager.confirm_target(action.target_cell)
+		if action.direction != Direction.NONE:
+			await _add_delay(DEFAULT_DELAY)
+			await BattleManager.confirm_direction(action.direction)
 		_simulate_cell_hover(actor.grid_position)
 
+
+# whether the planned cast is still legal and useful from where the unit is now
+func _still_worth_casting(actor: Unit, action: ActionCandidate) -> bool:
+	_board_context = _build_board_context(actor)
+	_turn_context.select_ability(action.ability, _pathfinder)
+	if not _turn_context.is_reachable(action.target_cell, true):
+		return false
+	action.move_cell = actor.grid_position
+	action.landing = null	# it has moved: aim from where it really is
+	var planned: Array[ActionCandidate] = [action]
+	return not _filter_actions(planned).is_empty()
+
+# picks a cast from the unit's current tile against the board as it is now,
+# or null if nothing is worth casting
+func _choose_new_cast(actor: Unit) -> ActionCandidate:
+	var actions: Array[ActionCandidate] = []
+	for ability in ActionEnumerator.get_unit_abilities(actor):
+		_turn_context.select_ability(ability, _pathfinder)
+		for choice in ActionEnumerator._choices(_turn_context):
+			var action := ActionEnumerator._generate_action(actor.grid_position, ability, choice["cell"])
+			action.direction = choice["direction"]
+			actions.append(action)
+	actions = _filter_actions(actions)
+	if actions.is_empty():
+		return null
+	_score_actions(actions)
+	return _choose_action(actions, _board_context.profile.intelligence)
 
 # =============================================================================
 # FILTERING / CONTEXT
@@ -189,9 +248,23 @@ func _execute_ability(actor: Unit, action: ActionCandidate) -> void:
 # drops any ability-attached candidate whose target is dead, is the acting
 # unit itself, or is an ally (same Type as the acting unit)
 func _filter_actions(actions: Array[ActionCandidate]) -> Array[ActionCandidate]:
+	var acting := _board_context.acting_unit
+	# grazing: wander near home, use nothing. Hazards are left to scoring, so a
+	# dim animal can still blunder into one
+	if acting.data.is_grazing():
+		if acting.data.graze_home == null:
+			acting.data.graze_home = acting.grid_position
+		var home := AbilityLine.footprint(acting.data.graze_home)
+		return actions.filter(func(a: ActionCandidate) -> bool:
+			var step: Vector2i = (AbilityLine.footprint(a.end_cell()) - home).abs()
+			return a.ability == null and step.x + step.y <= GRAZE_RADIUS)
 	return actions.filter(func(a: ActionCandidate) -> bool:
 		if a.ability == null:
 			return true
+		# a column has no single target: cast it only when it hurts the other
+		# side more than our own
+		if AbilityLine.is_column_ability(a.ability):
+			return ColumnEstimate.net_damage(_grid, _board_context.acting_unit, a) > 0
 		var target = _grid.get_actor_at(a.target_cell)
 		# target must exist and be alive
 		if target == null or target.data.is_dead:
@@ -201,16 +274,11 @@ func _filter_actions(actions: Array[ActionCandidate]) -> Array[ActionCandidate]:
 			# cannot target self for offensive
 			if target == _board_context.acting_unit:
 				return false
-			# don't attack allies or neutral
-			if target.data.type == _board_context.acting_unit.data.type or \
-			target.data.type == BattleActorData.Type.NEUTRAL:
-				return false
-			return true
+			# only opponents (never allies, grazing neutrals or objects)
+			return acting.data.is_hostile_to(target.data)
 		elif a.ability.intent == AbilityData.Intent.SUPPORT:
-			# don't heal enemies or neutral
-			if target.data.type != _board_context.acting_unit.data.type:
-				return false
-			return true
+			# only itself and allies
+			return target == acting or acting.data.is_ally_of(target.data)
 		else:
 			print("ERROR: Unmatched Ability Intent")
 			return true
@@ -221,9 +289,12 @@ func _build_board_context(acting_unit: Unit) -> AIContext:
 	context.grid = _grid
 	context.acting_unit = acting_unit
 	context.profile = acting_unit.data.get_ai_profile()
+	if context.profile == null:
+		context.profile = AIProfile.new()
 	context.pathfinder = _pathfinder
 	context.player_units = _turn_queue.get_all_player_units()
 	context.enemy_units = _turn_queue.get_all_enemy_units()
+	context.neutral_units = _turn_queue.get_all_neutral_units()
 	return context
 
 

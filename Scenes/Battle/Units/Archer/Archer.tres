@@ -33,6 +33,9 @@ caster_impact_frames = Dictionary[int, int]({
 1: 55,
 2: 0
 })
+caster_volley_frames = Dictionary[int, PackedInt32Array]({
+1: PackedInt32Array(4, 12, 19, 26, 32, 39, 46, 48, 53)
+})
 ai_profile = SubResource("Resource_mikfo")
 speed_rank = 0
 fight_ability = ExtResource("2_bqgeu")

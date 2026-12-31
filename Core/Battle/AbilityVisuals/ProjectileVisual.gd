@@ -13,7 +13,9 @@ func _on_spawned(ability: AbilityData) -> void:
 
 func travel(target_pos: Vector2, ability: AbilityData, camera: BattleCamera) -> void:
 	_start_animation(ability)	# no-op when spawn already started it
-	camera.follow(self)
+	# it launches on time; only the camera lingers on the caster
+	if drives_camera:
+		create_tween().tween_callback(camera.follow.bind(self)).set_delay(IMPACT_HOLD_SECONDS)
 	var distance = global_position.distance_to(target_pos)
 	var duration = _calc_duration(distance, ability)
 	var tween = create_tween()
@@ -21,5 +23,6 @@ func travel(target_pos: Vector2, ability: AbilityData, camera: BattleCamera) -> 
 	await tween.finished
 	await _wait_for_animation()
 	visual_complete.emit()
-	camera.stop_following()
+	if drives_camera:
+		camera.stop_following()
 	queue_free()

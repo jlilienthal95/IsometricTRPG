@@ -65,6 +65,23 @@ func end_sequence() -> void:
 		await _camera.zoom_reset()
 		await _ui.fade_bars_out()
 
+# a shot wide enough for several actors at once, held still while it lasts (an
+# open sequence keeps damage beats from pulling the camera around). Returns
+# false if they don't all fit even at the widest zoom
+func begin_group_shot(points: Array[Vector2]) -> bool:
+	_ui.fade_out()
+	_sequence_depth += 1
+	if _sequence_depth == 1:
+		await _ui.fade_bars_in()
+	return await _camera.frame(points)
+
+func end_group_shot() -> void:
+	if _sequence_depth > 1:
+		_sequence_depth -= 1
+		await _camera.zoom_in()	# back to the framing of the sequence around it
+	else:
+		await end_sequence()
+
 func is_sequence_active() -> bool:
 	return _sequence_depth > 0
 

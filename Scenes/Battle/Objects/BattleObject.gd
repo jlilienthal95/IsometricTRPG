@@ -24,6 +24,12 @@ extends BattleActor
 # SETUP
 # =============================================================================
 
+func _ready() -> void:
+	var body := get_node_or_null("VisualRoot/ObjectSprite") as AnimatedSprite2D
+	if body != null and body.material != null:
+		body.material = body.material.duplicate()	# its own glow, not every object's
+	setup_lighting(body)
+
 func setup(object_data: BattleObjectData, start_position: Vector3i, grid: BattleGrid) -> void:
 	data = object_data
 	data.resolve()
@@ -37,7 +43,7 @@ func setup(object_data: BattleObjectData, start_position: Vector3i, grid: Battle
 # =============================================================================
 
 func play_hit() -> void:
-	gff_player.play("hit")
+	gff_player.play("flash_and_particles")
 
 # fades the object out. Does NOT remove it from the grid or free it —
 # see _finalize_defeat() for that half.

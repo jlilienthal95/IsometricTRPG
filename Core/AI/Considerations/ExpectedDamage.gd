@@ -28,17 +28,22 @@ func score_each(candidates: Array[ActionCandidate], context: AIContext) -> Array
 func calc_damage(candidate: ActionCandidate, context: AIContext) -> float:
 	var caster: Unit = context.acting_unit
 	var ability: AbilityData = candidate.ability
+	if AbilityLine.is_column_ability(ability):
+		var net := ColumnEstimate.net_damage(context.grid, caster, candidate)
+		candidate.expected_damage["normal_damage"] = maxf(0.0, net)
+		candidate.expected_damage["crit_damage"] = 0.0
+		return maxf(0.0, net)
 	if ability == null or not ability.strikes_actors:
 		return 0.0	# no strike, no damage (any harm comes from its effects)
 
 	var targets: Array[BattleActor] = []
 	if AbilityLine.is_line_ability(ability):
 		# the line is cast from wherever the unit stands when it acts
-		var origin: Vector3i = caster.grid_position if candidate.acts_first else candidate.move_cell
+		var origin: Vector3i = caster.grid_position if candidate.acts_first else candidate.end_cell()
 		var direction := AbilityLine.direction_to(origin, candidate.target_cell)
 		for cell in AbilityLine.cells(context.grid, origin, direction, ability):
 			for actor in context.grid.get_actors_stacked_at(cell):
-				if actor is Unit and actor != caster and actor.is_alive() and not _is_ally(caster, actor):
+				if actor is Unit and actor != caster and actor.is_alive() and caster.data.is_hostile_to(actor.data):
 					targets.append(actor)
 	else:
 		var target: BattleActor = context.grid.get_actor_at(candidate.target_cell)
@@ -69,9 +74,6 @@ func _expected_against(caster: Unit, target: BattleActor, ability: AbilityData) 
 		expected_raw * ActionResolver.mitigation(caster.data.attack, target, ability.element),
 		target, ability.element)
 	return [damage * (1.0 - max_crit_chance), (damage * Constants.CRIT_MULTIPLIER) * max_crit_chance]
-
-func _is_ally(a: Unit, b: Unit) -> bool:
-	return BattleManager.player_units.has(a) == BattleManager.player_units.has(b)
 
 # considerations can opt out entirely (cheap gate before scoring)
 func is_relevant(context: AIContext) -> bool:

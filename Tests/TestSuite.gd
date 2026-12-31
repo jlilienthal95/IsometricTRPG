@@ -13,6 +13,7 @@ extends Node
 class CameraDummy:
 	extends BattleCamera
 	var pan_calls: Array = []
+	var follow_calls: Array = []	# { node, at: where it stood when following began }
 	func _init() -> void:
 		# BattleCamera's @onready grabs $AnimationPlayer; give it one so it resolves
 		var anim := AnimationPlayer.new()
@@ -22,6 +23,8 @@ class CameraDummy:
 		pass	# skips BattleCamera's make_current() (see above)
 	func pan_to(target_pos: Vector2, _duration: float = 0.0) -> void:
 		pan_calls.append(target_pos)
+	func follow(node: Node2D, _speed: float = 10.0) -> void:
+		follow_calls.append({ "node": node, "at": node.global_position })
 
 var suite_name: String = "TestSuite"
 var results: Array = []	# { label: String, passed: bool, detail: String }

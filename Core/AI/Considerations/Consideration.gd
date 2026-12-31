@@ -31,7 +31,8 @@ func get_consideration_name() -> String:
 	return ""
 
 #for use with DistanceToTargets / DistanceToAlly
-func _grid_distance(a: Vector3i, b: Vector3i) -> float:
+func _grid_distance(a: Vector3i, b: Vector3i, grid: BattleGrid = null) -> float:
 	var flat = abs(a.x - b.x) + abs(a.y - b.y)
-	var elev = abs(a.z - b.z) * Constants.ELEVATION_DISTANCE_MULTIPLIER
+	var rise: float = grid.height(a) - grid.height(b) if grid != null else float(a.z - b.z)
+	var elev = absf(rise) * Constants.ELEVATION_DISTANCE_MULTIPLIER
 	return flat + elev

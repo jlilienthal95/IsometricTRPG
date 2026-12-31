@@ -63,6 +63,9 @@ func _calc_duration(distance: float, ability: AbilityData) -> float:
 	var ratio = distance / max_range
 	return 0.625 + ratio * 0.4
 
+# off for an extra visual that shouldn't pull the camera (a volley's early arrows)
+var drives_camera := true
+
 # called at the caster impact frame: set initial position, facing (mirrored to
 # match the caster's current facing), and draw above all terrain until travel
 # repositions/removes this visual. Subclasses whose animation begins at the
@@ -87,6 +90,9 @@ func _on_spawned(_ability: AbilityData) -> void:
 
 # fallback seconds between tiles when an ability sets no impact_frame
 const TILE_STEP_SECONDS := 0.18
+# how long the camera stays on the caster after the impact frame, so the pose
+# is seen before the view leaves for the effect
+const IMPACT_HOLD_SECONDS := 0.2
 
 var _is_complete := false
 

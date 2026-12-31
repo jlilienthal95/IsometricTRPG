@@ -59,6 +59,21 @@ func get_movement_path(origin: Vector3i, destination: Vector3i, query: RangeQuer
 	# convert to MovementSteps
 	return generate_movement_steps(origin, raw_path)
 
+# the walk to every cell in range, from one search: { cell: cells in order }.
+# The same walks get_movement_path would give
+func get_paths(origin: Vector3i, query: RangeQuery, acting_unit: Unit = null) -> Dictionary:
+	var came_from: Dictionary = _run_dijkstra(origin, query, acting_unit)[1]
+	var paths := {}
+	for destination: Vector3i in came_from:
+		var path: Array[Vector3i] = []
+		var current: Vector3i = destination
+		while current != origin:
+			path.append(current)
+			current = came_from[current]
+		path.reverse()
+		paths[destination] = path
+	return paths
+
 # Like get_movement_path but also returns the path's total move cost, so callers
 # stitching multiple legs together (waypoint routing) can budget against range.
 # Returns { "steps": Array[MovementStep], "cost": int } — cost -1 = no path.
@@ -121,6 +136,13 @@ func _run_dijkstra(origin: Vector3i, query: RangeQuery, acting_unit: Unit = null
 					if blocked_cost <= query.max_range and blocked_cost < enemy_blocked.get(neighbor, 1 << 30):
 						enemy_blocked[neighbor] = blocked_cost
 				continue
+			# an ally can be walked past, but not where ice or wind would leave the
+			# walker nowhere to go. Shown like any tile in range it can't take
+			if query.blocked_by_enemies and _would_strand(neighbor, cell, acting_unit):
+				var stranded_cost = cost + _calculate_move_cost(neighbor, cell, query)
+				if stranded_cost <= query.max_range and stranded_cost < enemy_blocked.get(neighbor, 1 << 30):
+					enemy_blocked[neighbor] = stranded_cost
+				continue
 			var move_cost = _calculate_move_cost(neighbor, cell, query)
 			var new_cost = cost + move_cost
 			visited[neighbor] = new_cost
@@ -146,12 +168,26 @@ func _passes_filters(neighbor: Vector3i, cell: Vector3i, query: RangeQuery, acti
 		if occupant != null and _is_ally(occupant, acting_unit):
 			return false
 	if not query.ignore_elevation:
-		var current_tile = _grid.get_tile(cell)
-		var elevation_diff = abs(neighbor.z - cell.z)
+		var elevation_diff := absf(_grid.height(neighbor) - _grid.height(cell))
 		if elevation_diff > query.jump_height:
 			return false
 	return true
 	
+# stepping from `from` onto an ally's tile where a force would act on the walker
+# with no free tile to push it onto. Ice carries it the way it's walking, so
+# this depends on the approach; wind blows its own way and can't lift the immune
+func _would_strand(cell: Vector3i, from: Vector3i, acting_unit: Unit) -> bool:
+	var tile: BattleTileData = _grid.get_tile(cell)
+	if acting_unit == null or tile.unit_ref == null or tile.unit_ref == acting_unit:
+		return false
+	var pushes: Array[Direction.Cardinal] = []
+	if tile.has_effect(EffectId.Id.SLIPPERY):
+		pushes.append(Direction.between(from, cell))
+	if tile.has_effect(EffectId.Id.WINDY) and not acting_unit.data.immunities.has(EffectId.Id.FEATHER):
+		pushes.append(tile.get_effect(EffectId.Id.WINDY).direction)
+	return pushes.any(func(direction): return direction != Direction.NONE \
+		and not ForcedMovement.has_room(_grid, cell, direction, acting_unit))
+
 func generate_movement_steps(origin: Vector3i, raw_path: Array[Vector3i]) -> Array[MovementStep]:
 	var steps: Array[MovementStep] = []
 	var prev = origin
@@ -159,7 +195,8 @@ func generate_movement_steps(origin: Vector3i, raw_path: Array[Vector3i]) -> Arr
 		var step = MovementStep.new()
 		step.cell = cell
 		step.elevation_delta = cell.z - prev.z
-		step.is_jump = step.elevation_delta != 0
+		# a half step is walked over; a full level or more is a jump
+		step.is_jump = absf(_grid.height(cell) - _grid.height(prev)) >= 1.0
 		var tile = _grid.get_tile(cell)
 		step.terrain_type = tile.terrain_type if tile else 0
 		steps.append(step)
@@ -200,9 +237,7 @@ func _get_neighbors(cell: Vector3i) -> Array[Vector3i]:
 func _is_ally(unit_a: Unit, unit_b: Unit) -> bool:
 	if unit_a == null or unit_b == null:
 		return false
-	var a_is_player = BattleManager.player_units.has(unit_a)
-	var b_is_player = BattleManager.player_units.has(unit_b)
-	return a_is_player == b_is_player
+	return unit_a == unit_b or unit_a.data.is_ally_of(unit_b.data)
 
 func _get_move_cost(tile: BattleTileData) -> int:
 	match tile.terrain_type:

@@ -12,6 +12,7 @@ enum Intelligence { DUMB, NORMAL, SMART }
 	"effect_synergy": 0.0,		# willingness to create/exploit hazards and effect combos; 0 = unaware
 
 	# --- positioning — how this unit values where it ends up ---
+	"travel_risk": 2.0,			# weight of crash damage on the way there (wind, ice)
 	"destination_safety": 1.0,	# aversion to ending a turn on hazardous tiles
 	"distance_to_target": 0.5,	# preference for closing distance to valid targets when unable to attack
 	"ally_proximity": 0.0,		# preference for staying near allies; raise for healers and supports

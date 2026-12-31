@@ -40,7 +40,7 @@ func teardown() -> void:
 
 func _on_active_unit_changed(actor) -> void:
 	print("[SP] active_unit_changed received — actor: ", actor, " is_unit: ", actor is Unit)
-	if not (actor is Unit) or actor.data.type != BattleActorData.Type.PLAYER:
+	if not (actor is Unit) or not actor.data.is_player_controlled():
 		print("[SP] skipping — not player controlled")
 		return
 	print("[SP] taking turn for: ", actor.data.name)
@@ -133,6 +133,7 @@ func _do_fight_ability(actor: Unit) -> void:
 	if BattleManager.current_state != BattleManager.BattleState.TARGET_SELECT:
 		return
 	await BattleManager.confirm_target(target_cell)
+	await _pick_direction()
 
 func _do_ability_cycle(actor: Unit) -> void:
 	if not actor.can_act():
@@ -172,6 +173,12 @@ func _do_ability_cycle(actor: Unit) -> void:
 	if BattleManager.current_state != BattleManager.BattleState.TARGET_SELECT:
 		return
 	await BattleManager.confirm_target(target_cell)
+	await _pick_direction()
+
+# column abilities take a second pick: a random direction
+func _pick_direction() -> void:
+	if BattleManager.current_state == BattleManager.BattleState.DIRECTION_SELECT:
+		await BattleManager.confirm_direction(Direction.ALL[_rng.randi_range(0, Direction.ALL.size() - 1)])
 
 func _dist(a: Vector3i, b: Vector3i) -> float:
 	return Vector2(a.x - b.x, a.y - b.y).length() + absf(a.z - b.z) * Constants.ELEVATION_DISTANCE_MULTIPLIER

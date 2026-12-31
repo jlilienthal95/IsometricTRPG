@@ -166,9 +166,7 @@ func _try_add_cell_at_screen_pos(screen_pos: Vector2) -> void:
 # single-click handler; now used by both click and drag-motion.
 func _resolve_tile_at_screen_pos(screen_pos: Vector2) -> BattleTileData:
 	var mouse_pos = _reference_layer.get_global_mouse_position()
-	var local_pos = _reference_layer.to_local(mouse_pos)
-	local_pos.y += Constants.TILE_ORIGIN_OFFSET
-	var map_pos = _reference_layer.local_to_map(local_pos)
+	var map_pos = _battle_grid.pick_cell(_reference_layer, mouse_pos)
 	return _battle_grid.get_tile_at_highest_elevation(map_pos)
 
 func _clear_selection() -> void:

@@ -54,6 +54,7 @@ func modify_hp(delta: int) -> int:
 
 func mark_dead() -> void:
 	data.is_dead = true
+	BattleEvents.actor_died.emit(self)
 
 func mark_alive() -> void:
 	data.is_dead = false
@@ -115,9 +116,6 @@ func play_hit() -> void:
 func set_facing_toward(_from_cell: Vector3i, _to_cell: Vector3i) -> void:
 	pass
 
-func set_effect_alpha(_alpha: float) -> void:
-	pass
-
 func on_terrain_changed(_terrain_type: int) -> void:
 	pass
 
@@ -164,6 +162,11 @@ func apply_damage(amount: int, play_reaction: bool = true) -> void:
 		await _defeat(play_reaction)
 	elif play_reaction:
 		await play_hit()
+
+# the look of a blow without its damage or reaction: each early arrow of a volley
+func play_impact_only() -> void:
+	_play_impact()	# not awaited: the flash lands with the shake
+	_play_hit_feedback()
 
 # Camera shake marking the moment of impact. Awaited so the damage that follows
 # is felt to land on it. No-op when no camera is reachable (headless).
@@ -219,3 +222,136 @@ func update_z_index() -> void:
 		return
 	# all rules (occlusion, standing on an object top) live in DepthOrder
 	z_index = DepthOrder.actor_z(_grid_ref, grid_position)
+	refresh_footing()
+
+
+# =============================================================================
+# FOOTING — how an actor sits on a half-step tile: cut off by the banks in
+# front of it, and submerged if it's water. Pure presentation.
+# =============================================================================
+
+var wade_depth: float = 0.0		# pixels of the body below the water's surface
+var _shadow_material: ShaderMaterial = null
+var _wade_tween: Tween = null
+
+# settles the look for the cell the actor is on (update_z_index calls this)
+func refresh_footing() -> void:
+	if _grid_ref == null:
+		return
+	var tile := _grid_ref.get_tile(grid_position)
+	if _wade_tween != null:
+		_wade_tween.kill()
+	_apply_rim(Footing.rim(_grid_ref, tile))
+	_set_wade_depth(float(tile.stand_drop() - tile.surface_drop) if tile != null else 0.0)
+
+# the look on the way from one cell to the next, over `seconds`
+func step_footing(from: Vector3i, to: Vector3i, seconds: float) -> void:
+	if _grid_ref == null:
+		return
+	var a := _grid_ref.get_tile(from)
+	var b := _grid_ref.get_tile(to)
+	var rim := { "rim_on": false }
+	if Footing.is_sunk(a) and Footing.is_sunk(b):
+		rim = Footing.rim(_grid_ref, b)
+	elif Footing.is_sunk(a) or Footing.is_sunk(b):
+		# stay cut off while the other cell is behind; a step over the front
+		# bank draws the actor in front of it
+		var pit := a if Footing.is_sunk(a) else b
+		var other := to if pit == a else from
+		if other.x + other.y < pit.cell.x + pit.cell.y:
+			rim = Footing.rim(_grid_ref, pit)
+	_apply_rim(rim)
+	var target := float(b.stand_drop() - b.surface_drop) if b != null else 0.0
+	if _wade_tween != null:
+		_wade_tween.kill()
+	if target != wade_depth and is_inside_tree():
+		_wade_tween = create_tween()
+		_wade_tween.tween_method(_set_wade_depth, wade_depth, target, seconds)
+
+func _apply_rim(rim: Dictionary) -> void:
+	if _body_material != null:
+		Footing.apply(_body_material, rim)
+	var shadow := get_node_or_null("VisualRoot/UnitSpriteShadow") as CanvasItem
+	if shadow == null or (_shadow_material == null and not rim["rim_on"]):
+		return
+	if _shadow_material == null:
+		_shadow_material = ShaderMaterial.new()
+		_shadow_material.shader = preload("res://Assets/Shaders/footing_clip.gdshader")
+		shadow.material = _shadow_material
+	Footing.apply(_shadow_material, rim)
+
+func _set_wade_depth(depth: float) -> void:
+	var changed := depth != wade_depth
+	wade_depth = depth
+	_update_waterline()
+	set_process(depth > 0.0)
+	if changed:
+		_on_footing_changed()
+
+# the surface is wade_depth above the feet, wherever the actor is just now
+func _update_waterline() -> void:
+	if _body_material == null:
+		return
+	_body_material.set_shader_parameter("wet", wade_depth > 0.0)
+	_body_material.set_shader_parameter("waterline", global_position.y - wade_depth)
+
+func _process(_delta: float) -> void:
+	if wade_depth > 0.0:
+		_update_waterline()
+
+# hook for subclasses (a unit drops its shadow in water)
+func _on_footing_changed() -> void:
+	pass
+
+
+# =============================================================================
+# GROUND GLOW — tile lights don't touch actors. Instead each one is tinted by
+# the light of the tile it occupies (driven by TileVisualManager), through the
+# sprite's shader. Pure presentation.
+# =============================================================================
+
+var ground_glow: float = 0.0		# current strength, eased toward the tile's
+var _body_material: ShaderMaterial = null
+
+# call once from _ready with the sprite that shows the body
+func setup_lighting(body: AnimatedSprite2D) -> void:
+	_ignore_lights(self)
+	var visual_root := get_node_or_null("VisualRoot")
+	if visual_root != null:	# status visuals are added to it later
+		visual_root.child_entered_tree.connect(_ignore_lights)
+	if body == null or not body.material is ShaderMaterial:
+		return
+	_body_material = body.material
+	var bounds := _body_bounds(body)
+	_body_material.set_shader_parameter("glow_feet_y", bounds.end.y)
+	_body_material.set_shader_parameter("glow_reach", maxf(1.0, bounds.size.y * EffectVisualStyle.ACTOR_GLOW_REACH))
+
+# eases toward the glow of the tile underfoot; false once there's none left
+func follow_ground_glow(color: Color, target: float, delta: float) -> bool:
+	ground_glow = move_toward(ground_glow, target, delta * EffectVisualStyle.ACTOR_GLOW_FADE_SPEED)
+	if _body_material != null:
+		if target > 0.0:	# fading out keeps the colour it had
+			_body_material.set_shader_parameter("glow_color", color)
+		_body_material.set_shader_parameter("glow_amount", ground_glow)
+	return ground_glow > 0.0 or target > 0.0
+
+func _ignore_lights(node: Node) -> void:
+	if node is CanvasItem and not node.name.ends_with("Shadow"):	# a shadow is part of the ground
+		node.light_mask = 0
+	for child in node.get_children():
+		_ignore_lights(child)
+
+# the drawn part of the first idle frame, in the sprite's own pixels
+func _body_bounds(body: AnimatedSprite2D) -> Rect2:
+	var animation: StringName = &"idle" if body.sprite_frames.has_animation(&"idle") else body.animation
+	var texture := body.sprite_frames.get_frame_texture(animation, 0)
+	if texture == null:
+		return Rect2(0, 0, 1, 32)
+	var drawn := Rect2(Vector2.ZERO, texture.get_size())
+	var image := texture.get_image()
+	if image != null and not image.is_empty():
+		if image.is_compressed():
+			image.decompress()
+		drawn = Rect2(image.get_used_rect())
+	var corner := body.offset - (texture.get_size() / 2.0 if body.centered else Vector2.ZERO)
+	return Rect2(corner + drawn.position, drawn.size)

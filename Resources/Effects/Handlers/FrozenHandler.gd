@@ -31,10 +31,10 @@ func get_effect_config() -> EffectConfig:
 	
 	config.deals_damage = true
 	config.damage_multiplier = 0.4
+	config.element = ElementData.Element.ICE
 	config.damages_objects = false	# cold hurts units; a frozen barrel just stays frozen
 	config.damage_on_apply = false
 	config.damage_every_tick = true
-	config.respects_weaknesses = true
 	config.respects_immunities = true
 	
 	config.converts_terrain = BattleTileData.TerrainType.ICE # -1 = no conversion

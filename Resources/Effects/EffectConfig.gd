@@ -43,6 +43,10 @@ var is_beneficial: bool = false		# [reserved] buff vs debuff: AI weighting, UI c
 # --- visuals ---
 var has_visual_effects: bool = true		# [live] tile sprite/animation exists for this effect
 
+# true = when one cast covers many tiles, they fade in together (and fade out
+# together when they expire) instead of one camera beat per tile
+var appears_all_at_once: bool = false		# [live]
+
 # --- propagation ---
 var propagation_style: EffectHandler.PropagationStyle = EffectHandler.PropagationStyle.NONE	# [live]
 var propagates_vertically: bool = false		# [live]
@@ -63,16 +67,16 @@ var manages_own_duration: bool = false	# [live]
 
 # --- damage over time ---
 var deals_damage: bool = false			# [live]
-var damage_multiplier: float = 1.0		# [live] multiplied against Constants.BASE_DAMAGE_UNIT
+var damage_multiplier: float = 1.0		# [live] 1.0 = Constants.ENVIRONMENT_HP_FRACTION of max HP
+var element: ElementData.Element = ElementData.Element.NONE	# [live] for elemental resistance
 var damages_objects: bool = true			# [live] false = objects keep the effect but take no damage (frozen barrel)
 var damage_on_apply: bool = false		# [reserved] deal damage when first applied
 var damage_every_tick: bool = true		# [reserved] deal damage each terrain turn tick
-var respects_weaknesses: bool = true		# [live] doubles damage vs units weak to this effect
 var respects_immunities: bool = true		# already handled in base resolve, but explicit here
 
 # --- healing over time ---
 var heals: bool = false					# [live] heals the actor each tick (turn end for units)
-var heal_multiplier: float = 0.0			# [live] multiplied against Constants.BASE_DAMAGE_UNIT
+var heal_multiplier: float = 0.0			# [live] 1.0 = Constants.ENVIRONMENT_HP_FRACTION of max HP
 
 # --- terrain conversion ---
 var converts_terrain: BattleTileData.TerrainType = -1	# [live] -1 = no conversion

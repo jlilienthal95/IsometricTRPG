@@ -7,7 +7,8 @@ extends Consideration
 # value is dominated by whether it *plausibly* finishes the target on a crit,
 # not by the exact percentage of HP removed.
 func score(candidate: ActionCandidate, context: AIContext) -> float:
-	if candidate.ability == null:
+	# a column's estimate is a total over many units, not damage to one
+	if candidate.ability == null or AbilityLine.is_column_ability(candidate.ability):
 		return 0.0
 	var target = context.grid.get_actor_at(candidate.target_cell)
 	if target == null:

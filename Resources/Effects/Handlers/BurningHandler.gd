@@ -10,7 +10,7 @@ func get_effect_config() -> EffectConfig:
 	config.spreads_to_tile_on_turn_end = true
 	config.deals_damage = true
 	config.damage_multiplier = 0.5
-	config.respects_weaknesses = true
+	config.element = ElementData.Element.FIRE
 	config.min_ticks_before_spread = 1
 	
 	# --- terrain conversion ---

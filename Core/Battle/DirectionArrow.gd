@@ -19,7 +19,6 @@ const STREAKS := 2
 const TRAVEL_STEPS := 4			# each chevron travels from -4 to +4 steps (one step = 2 px across, 1 px down)
 const FADE := 0.3				# fraction of the trip spent fading in / out
 const ALPHA_LEVELS := 4.0		# fades step through a few alpha levels, not a smooth ramp
-const OPACITY := 0.8			# drawn over units, so they show through it
 
 # texture size; even, so a centered sprite sits on whole pixels
 const SIZE := Vector2i(24, 14)
@@ -40,7 +39,7 @@ func setup(heading: Direction.Cardinal, color: Color) -> void:
 	var offset := Direction.to_vector(heading)
 	# grid (dx, dy) projects to screen ((dx - dy) * 16, (dx + dy) * 8); one
 	# travel step is an eighth of that: a whole 2:1 pixel step
-	modulate.a = OPACITY	# on the node, so overlapping chevrons don't double up
+	modulate.a = EffectVisualStyle.ARROW_OPACITY	# on the node, so overlapping chevrons don't double up
 	_step = Vector2i((offset.x - offset.y) * 2, offset.x + offset.y)
 	var texture := texture_for(heading, color)
 	for i in STREAKS:

@@ -38,6 +38,12 @@ func select_ability(ability_data: AbilityData, pathfinder: Pathfinder, origin: V
 	ability = ability_data
 	ability_query = pathfinder.build_ability_query(ability_data)
 	ability_lines = {}
+	if AbilityLine.is_column_ability(ability_data):
+		# step one of the cast: any tile in range, the caster's own included
+		reachable_target_cells = pathfinder.get_cells_in_range(origin, ability_query, unit)
+		if ability_data.min_range == 0:
+			reachable_target_cells[origin] = true
+		return
 	if AbilityLine.is_line_ability(ability_data):
 		ability_lines = AbilityLine.all_lines(pathfinder._grid, origin, ability_data)
 		reachable_target_cells = {}
@@ -67,6 +73,23 @@ func target_choices() -> Array[Vector3i]:
 	for cell in reachable_target_cells:
 		if reachable_target_cells[cell]:
 			choices.append(cell)
+	return choices
+
+# one { "cell", "direction" } per distinct column the selected ability can cast
+# (many tiles share a column, so the AI weighs each only once)
+func column_choices() -> Array[Dictionary]:
+	var choices: Array[Dictionary] = []
+	var seen := {}
+	for cell in reachable_target_cells:
+		if not reachable_target_cells[cell]:
+			continue
+		var ground := AbilityLine.footprint(cell)
+		for direction in Direction.ALL:
+			var along_x := Direction.to_vector(direction).x != 0
+			var key := [direction, ground.y if along_x else ground.x]
+			if not seen.has(key):
+				seen[key] = true
+				choices.append({ "cell": cell, "direction": direction })
 	return choices
 
 # clears the ability selection — called when returning to ACTION_SELECT

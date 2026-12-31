@@ -3,6 +3,10 @@ extends Node
 var testing_mode: bool = false
 
 const TILE_ORIGIN_OFFSET: int = 16
+# pixels a half-height tile's surface sits below full ground
+const HALF_STEP_PX: int = 8
+# pixels a unit wading in half-step water stands below the water's surface
+const WATER_WADE_DEPTH: int = 8
 const TILE_WORLD_SIZE: float = 32.0  # world-space distance of one flat tile step
 const MAX_ELEVATION: int = 14
 # how far above a unit's feet its status visual is centred: about mid-body,
@@ -11,8 +15,7 @@ const UNIT_EFFECT_OFFSET: int = 11
 const FADE_TIMER: float = 0.2
 const ACTION_BUTTON_X = 24
 const ACTION_BUTTON_Y = 16
-const BASE_DAMAGE_UNIT: float = 10.0
-const UNIT_ALPHA_FADE: float = 0.6
+const ENVIRONMENT_HP_FRACTION: float = 0.1	# effect damage/healing: share of max HP at multiplier 1.0
 
 #Unit Stat Constants
 # default unit base HP. Target curve (job modifiers 0.9-1.2 spread it):

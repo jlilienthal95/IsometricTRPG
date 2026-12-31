@@ -8,17 +8,17 @@
     "BattleManager._enter_resolving": "ca9a6e36a4c1",
     "BattleManager.confirm_target": "7dd0dbbd5228",
     "CinematicDirector.begin_sequence": "8d03f38f94ab",
-    "EffectExecutor.apply_effect": "f067a6aaccc6",
+    "EffectExecutor.apply_effect": "ed5a8c93d623",
     "EffectExecutor.apply_tile_event_effects": "e9d8b103fd6d",
-    "UnitAbilityExecutor._execute_sequence": "3f32f584c239",
+    "UnitAbilityExecutor._execute_sequence": "dc99be893f99",
     "UnitAbilityExecutor._face_target": "f262e4459c93",
     "UnitAbilityExecutor._launch_effect": "1daadb57b743",
     "UnitAbilityExecutor._select_caster_animation": "1fad4fcabab3",
-    "UnitAbilityExecutor.execute_ability": "625d9c1c4174",
-    "UnitAbilityExecutor.resolve_ability": "211bdd3fc8fe",
+    "UnitAbilityExecutor.execute_ability": "3b30797c22c2",
+    "UnitAbilityExecutor.resolve_ability": "bef1f161e87a",
     "battle_scene._on_unit_ability": "0a5faaad5373"
    },
-   "text": "7a43d2bfbc7c"
+   "text": "b4d5e26ba177"
   },
   "activate": {
    "refs": {
@@ -62,7 +62,7 @@
     "TerrainTurnProcessor.process_terrain_turn": "20cc03bdfdb4",
     "TurnQueue.start_next_turn": "c25eaf73625a",
     "battle_scene._build_grid": "b44f97d69510",
-    "battle_scene._setup_systems": "abc451d8cd4d",
+    "battle_scene._setup_systems": "90de2dbd944a",
     "battle_scene._spawn_actors": "ceae06f2c396"
    },
    "text": "23f83d2c68ed"
@@ -91,22 +91,23 @@
   "effect_apply": {
    "refs": {
     "BattleTileData.apply_effect": "3beb0a3041bd",
-    "CinematicDirector._on_tile_effect_applied": "bd034ab021b5",
+    "CinematicDirector._on_tile_effect_applied": "948f2f44e12f",
     "EffectExecutor._check_neutralization": "f7fe4d523f22",
     "EffectExecutor._is_immune": "9a959384dc55",
     "EffectExecutor._play_apply_animation": "20f34329c137",
-    "EffectExecutor.apply_effect": "f067a6aaccc6",
-    "EffectExecutor.remove_effect": "1ec645d33804",
+    "EffectExecutor.apply_effect": "ed5a8c93d623",
+    "EffectExecutor.remove_effect": "0dcf70dd4d57",
     "EffectHandler.resolve": "cc67a650e20c",
     "TileVisualManager.play_effect_apply_animation": "f849f7d1f63e"
    },
-   "text": "35ce4365d201"
+   "text": "b3dbabe41a1d"
   },
   "effect_tick": {
    "refs": {
+    "EffectExecutor._check_neutralization": "f7fe4d523f22",
     "EffectExecutor.convert_terrain": "c5f7197d6776",
     "EffectExecutor.process_tick": "449caeb4f710",
-    "EffectExecutor.remove_effect": "1ec645d33804",
+    "EffectExecutor.remove_effect": "0dcf70dd4d57",
     "EffectHandler._call_tile_conversion": "8b1e82a710e1",
     "EffectHandler._resolve_actor_damage": "b638cb8a5f0f",
     "EffectHandler._resolve_tile": "ce8bad3e1bc7",
@@ -115,7 +116,7 @@
     "EffectHandler.resolve": "cc67a650e20c",
     "TileVisualManager._refresh_terrain_visual": "b8675c8b5567"
    },
-   "text": "2dbeed125386"
+   "text": "d97152e82556"
   },
   "end_turn": {
    "refs": {
@@ -163,13 +164,13 @@
     "MovementSequence.create": "3d882bff1def",
     "Pathfinder.get_movement_path": "7f666d25f384",
     "UnitMover._apply_entry_effects": "40f9adef421b",
-    "UnitMover._drain_queue": "0976b3905a1a",
-    "UnitMover._execute_sequence": "f34ab2736e50",
+    "UnitMover._drain_queue": "95eb46e3d9e9",
+    "UnitMover._execute_sequence": "47ff760c5386",
     "UnitMover._update_water_state": "0e7f951e42c6",
     "UnitMover.start_sequence": "e82867b63185",
     "battle_scene._on_unit_moved": "cad3144ff8e5"
    },
-   "text": "2455ee41c17d"
+   "text": "fe3dbbbaa2c3"
   },
   "player_turn": {
    "refs": {
@@ -215,7 +216,7 @@
     "BattleUI.setup": "a971ccbc1fa9",
     "CinematicDirector.setup": "31b9690c1a25",
     "Cursor.setup": "8d4d3790329a",
-    "EffectExecutor.setup": "09c083b6797a",
+    "EffectExecutor.setup": "fb7e28f43086",
     "HighlightManager.setup": "eed74f80008a",
     "InputHandler.setup": "a6288f43dabf",
     "MouseDetectRect.setup": "22a4af3b1bc1",
@@ -223,9 +224,9 @@
     "TileVisualManager.setup": "7d9cc0bdc006",
     "UnitAbilityExecutor.setup": "4b1aa8422683",
     "UnitMover.setup": "b2eacddcb2b6",
-    "battle_scene._setup_systems": "abc451d8cd4d"
+    "battle_scene._setup_systems": "90de2dbd944a"
    },
-   "text": "bc793925d785"
+   "text": "6804ee50d5ff"
   },
   "spawn": {
    "refs": {

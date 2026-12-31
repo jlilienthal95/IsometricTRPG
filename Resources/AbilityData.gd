@@ -73,6 +73,9 @@ enum EffectTiming { ON_IMPACT, AFTER_ANIMATION }
 	set(value):
 		range_shape = value
 		notify_property_list_changed()
+# STRAIGHT only. Two-step cast: pick a tile between min_range and max_range away,
+# then a direction. The line is that tile's whole column, edge to edge.
+@export var line_through_target: bool = false
 @export var area_of_effect: int = 0		# 0 = single tile, 1 = surrounding tiles, etc.
 @export var ignores_elevation: bool = false:
 	set(value):
@@ -120,7 +123,7 @@ func applies(property: StringName) -> bool:
 			return strikes_actors
 		&"area_of_effect":
 			return not is_line()
-		&"effect_timing":
+		&"effect_timing", &"line_through_target":
 			return is_line()
 		&"max_elevation_difference":
 			return not ignores_elevation

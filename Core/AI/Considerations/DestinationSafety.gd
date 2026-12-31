@@ -26,7 +26,7 @@ const ADDITIONAL_EFFECT_PENALTY = 0.1
 
 # returns a raw score for this candidate; profile weight is applied by the scorer
 func score(candidate: ActionCandidate, context: AIContext) -> float:
-	var tile: BattleTileData = context.grid.get_tile(candidate.move_cell)
+	var tile: BattleTileData = context.grid.get_tile(candidate.end_cell())
 	var unit_immunities: Array[EffectId.Id] = context.acting_unit.data.immunities
 	var unit_weaknesses: Array[EffectId.Id] = context.acting_unit.data.weaknesses
 	var unit_effects: Array[EffectInstance] = context.acting_unit.data.active_effects

@@ -82,7 +82,7 @@ par Game logic
   - Movement execution  @ref UnitMover.setup  #flow move
   - Enemy AI  @ref AIBrain.setup  #flow ai_turn
 - Wire the battle signals  @ref battle_scene._setup_systems
-  > BattleManager.state_changed -> battle_scene._on_battle_state_changed; active_unit_changed -> _on_active_unit_changed; unit_moved -> _on_unit_moved; unit_executed_ability -> _on_unit_ability; InputHandler.cell_* -> the scene's input handlers; BattleGrid.tile_occupancy_changed -> TileVisualManager.refresh.
+  > BattleManager.state_changed -> battle_scene._on_battle_state_changed; active_unit_changed -> _on_active_unit_changed; unit_moved -> _on_unit_moved; ability_selected -> _on_ability_selected; unit_executed_ability -> _on_unit_ability; rider_dropped -> _on_rider_dropped; InputHandler.cell_* and waypoint_placed -> the scene's input handlers; Cursor.cell_changed -> _on_cursor_cell_changed; BattleGrid.tile_occupancy_changed -> TileVisualManager.refresh.
 
 == spawn | Spawning actors
 > Normal play spawns from ActorMarkers placed in the map. The test runner instead sets battle_scene.test_scenario and spawns randomly (_spawn_from_scenario).
@@ -191,11 +191,13 @@ loop For each step in the sequence
     > Emits tile_occupancy_changed for both tiles; carries a unit standing on a moving object.
   - Z-index while moving  @ref DepthOrder.moving_actor_z  #flow rendering
   - Face, animate, tween to the cell  @ref UnitMover._execute_sequence
+    > The locomotion clip starts once for the whole run; a jump replays its own clip.
   - Water shader  @ref UnitMover._update_water_state
   - Tile-entry effects  @ref UnitMover._apply_entry_effects
     > Fire burns, ice makes you slip, wind pushes. Any of these may interrupt the sequence.
   - Handler spreads to the actor entering, if configured  @ref EffectHandler.on_actor_entered_tile
-- Queue empty: idle, emit movement_complete  @ref UnitMover._drain_queue
+- Queue empty: idle everyone moved, emit movement_complete  @ref UnitMover._drain_queue
+  > Sequences that ran to their natural end fire their on_complete callback first; interrupted ones are dropped.
 - Check for battle end, back to ACTION_SELECT  @ref BattleManager._enter_resolving
 
 == ability | Using an ability
@@ -204,8 +206,9 @@ loop For each step in the sequence
   > Emits unit_executed_ability, waits in RESOLVING for UnitAbilityExecutor.ability_complete.
 - Hand off to the executor  @ref battle_scene._on_unit_ability
 - Validate, pick the target, and start  @ref UnitAbilityExecutor.execute_ability
+  > A dead unit counts as an empty tile unless the ability is a recovery. Line abilities hit every tile in the chosen direction.
 - Run the sequence (melee, line, or effect path)  @ref UnitAbilityExecutor._execute_sequence
-  > The caster pays MP up front; melee hits land on the swing, lines hit every tile, and effects launch at the caster's impact frame.
+  > The caster pays MP up front; melee hits land on the swing, lines hit every tile, and effects launch at the caster's impact frame. The outcome is rolled before the swing, so a lethal blow can use the finisher.
   - Open a cinematic beat  @ref CinematicDirector.begin_sequence
   - Face the target  @ref UnitAbilityExecutor._face_target
   - Pre-resolve the hit (pure math)  @ref ActionResolver.resolve
@@ -214,7 +217,7 @@ loop For each step in the sequence
   - Frame timing  @ref AbilityTiming.effect_impact_delay
   - Spawn and send the visual  @ref UnitAbilityExecutor._launch_effect
     > AbilityVisual subclasses: Projectile, Arrow, Instant.
-- Apply the result at impact (tiles get effects directly)  @ref UnitAbilityExecutor.resolve_ability
+- Apply the result at impact (tiles and non-striking abilities get effects directly)  @ref UnitAbilityExecutor.resolve_ability
   - Damage / heal  @ref BattleActor.apply_damage
     > The single place HP changes; emits BattleEvents.hp_changed (camera beat, damage number).
   - Status / tile effects (immunity and neutralization first)  @ref EffectExecutor.apply_effect  #flow effect_apply
@@ -255,24 +258,26 @@ loop For each step in the sequence
 
 == effect_apply | Applying an effect
 > The one entry point for putting an effect on a Unit, BattleObject or tile.
-- Apply (re-applying only refreshes it)  @ref EffectExecutor.apply_effect
+- Apply (re-applying refreshes it, and the handler still runs)  @ref EffectExecutor.apply_effect
+  > A refresh runs the handler's on_applied too, so it can adjust what it set up. No new visuals play.
   - Immune? Play the immune animation and stop  @ref EffectExecutor._is_immune
   - Does it neutralize something already there (SOAKED puts out BURNING)  @ref EffectExecutor._check_neutralization
   - Store it and index it in the grid  @ref BattleTileData.apply_effect
   if A new tile effect
     - Visual beat via BattleEvents.tile_effect_applied  @ref CinematicDirector._on_tile_effect_applied  #flow cinematics
+      > Queued as a camera beat that plays the sprite. The handler resolves without waiting for it.
     - Effect sprite on the tile  @ref TileVisualManager.play_effect_apply_animation  #flow rendering
     - Resolve the handler immediately (instant spread, conversion)  @ref EffectHandler.resolve  #flow effect_tick
   else A new unit/object effect
     - Unit-side animation  @ref EffectExecutor._play_apply_animation
 - Removal (expired, neutralized, melted)  @ref EffectExecutor.remove_effect
-  > Restores cached terrain for reversible effects, then calls the handler's on_removed hook. Plays the removal visual last.
+  > Restores cached terrain when the effect's config says it reverts, then calls the handler's on_removed hook. Plays the removal visual last.
 
 == effect_tick | One effect tick
 > What a handler does each tick. All behaviour is configured per effect by get_effect_config() (EffectConfig); handlers only act through context.executor.
 - Count the tick, decrement rounds  @ref EffectExecutor.process_tick
 - Handler resolve  @ref EffectHandler.resolve
-  - Neutralized by something on the target? Remove  @ref EffectExecutor.remove_effect
+  - Neutralized by something that landed on the target? Removed on apply  @ref EffectExecutor._check_neutralization  #flow effect_apply
   - Terrain can't sustain it (SUSCEPTIBLE_TERRAIN)? Remove
   if On a tile
     - Tile behaviour  @ref EffectHandler._resolve_tile

@@ -23,6 +23,7 @@ const PATH_COLOR := Color(0.25, 1.0, 0.35, 0.9)				# route tiles: green
 const PATH_WAYPOINT_COLOR := Color(1.0, 0.8, 0.1, 0.98)		# waypoints: gold
 const PATH_INVALID_COLOR := Color(1.0, 0.15, 0.15, 0.9)		# route exceeds range: red
 const AFFECTED_COLOR := Color(1.0, 0.55, 0.1, 0.9)				# tiles an ability will hit: orange
+const DIMMED_COLOR := Color(0.45, 0.45, 0.5, 0.55)				# a direction not being hovered: grey
 
 var _grid: BattleGrid = null
 
@@ -31,6 +32,8 @@ var _active_highlights: Array[Node2D] = []
 # move-path preview overlays. Kept in a separate list so the route can be redrawn
 # on every hover without touching the range highlight underneath.
 var _active_path_highlights: Array[Node2D] = []
+# the squares beside a chosen tile while its direction is being picked
+var _direction_highlights: Array[Node2D] = []
 
 # tint materials are built once and shared by every overlay of that role
 var _materials: Dictionary = {}		# Color -> ShaderMaterial
@@ -86,6 +89,23 @@ func clear_move_path() -> void:
 	_free_all(_active_path_highlights)
 
 # =============================================================================
+# DIRECTION PICK
+# =============================================================================
+
+# an orange square at a spot beside the chosen tile. Takes a world position, not
+# a lookup, because past a map edge there is no tile there.
+func show_direction_square(cell: Vector3i, world_pos: Vector2) -> Node2D:
+	var square := _spawn_overlay(cell, func(_c): return world_pos, Tier.RANGE, AFFECTED_COLOR)
+	_direction_highlights.append(square)
+	return square
+
+func set_direction_square_dimmed(square: Node2D, dimmed: bool) -> void:
+	square.get_node("Sprite2D").material = _tint_material(DIMMED_COLOR if dimmed else AFFECTED_COLOR)
+
+func clear_direction_squares() -> void:
+	_free_all(_direction_highlights)
+
+# =============================================================================
 # SHARED
 # =============================================================================
 
@@ -93,6 +113,7 @@ func clear_move_path() -> void:
 func clear() -> void:
 	clear_highlights()
 	clear_move_path()
+	clear_direction_squares()
 
 func _spawn_overlay(cell: Vector3i, get_world_pos: Callable, tier: int, color: Color) -> Node2D:
 	var highlight: Node2D = HIGHLIGHT_SCENE.instantiate()
@@ -104,6 +125,11 @@ func _spawn_overlay(cell: Vector3i, get_world_pos: Callable, tier: int, color: C
 	var sprite: CanvasItem = highlight.get_node("Sprite2D")
 	sprite.modulate = Color.WHITE
 	sprite.material = _tint_material(color)
+	# on a half-step tile the fill stops at the banks, like what stands there
+	var tile: BattleTileData = _grid.get_tile(cell) if _grid != null else null
+	if Footing.is_sunk(tile):
+		sprite.material = sprite.material.duplicate()
+		Footing.apply(sprite.material, Footing.rim(_grid, tile))
 	return highlight
 
 func _tint_material(color: Color) -> ShaderMaterial:

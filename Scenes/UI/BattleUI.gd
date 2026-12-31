@@ -12,6 +12,9 @@ var _fade_tween: Tween = null
 # The UI subscribes ITSELF to the state machine and turn signals — BattleManager
 # never calls into the UI. New UI elements can react to battle state without
 # any change to battle logic.
+func _ready() -> void:
+	show()	# it may be hidden in the editor to see the map
+
 func setup() -> void:
 	modulate.a = 1.0
 	battle_hud.setup(BattleManager)
@@ -43,7 +46,7 @@ func _on_state_changed(state: BattleManager.BattleState) -> void:
 			await fade_out(Constants.FADE_TIMER, UIElement.HUD)
 			battle_hud.show_menu(battle_hud.job_ability_menu)
 			await fade_in()
-		BattleManager.BattleState.TARGET_SELECT:
+		BattleManager.BattleState.TARGET_SELECT, BattleManager.BattleState.DIRECTION_SELECT:
 			await fade_out(Constants.FADE_TIMER, UIElement.HUD)
 		BattleManager.BattleState.RESOLVING:
 			await fade_out()

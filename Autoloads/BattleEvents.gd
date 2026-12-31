@@ -31,3 +31,15 @@ signal effect_removed(target, effect_id: EffectId.Id, reason: int)
 # the visual. The director calls it at the right moment inside the sequence.
 signal tile_effect_applied(tile: BattleTileData, effect_id: EffectId.Id, play_visual: Callable)
 signal tile_effect_removed(tile: BattleTileData, effect_id: EffectId.Id, reason: int, play_visual: Callable)
+
+# many tiles gaining or losing one effect together (their visuals fade at once,
+# with no camera beat per tile)
+signal tile_effects_applied(tiles: Array, effect_id: EffectId.Id)
+signal tile_effects_removed(tiles: Array, effect_id: EffectId.Id, reason: int)
+
+# an OFFENSIVE ability landed on a unit (what provokes a neutral one)
+signal unit_attacked(target: Unit, attacker: Unit)
+signal alignment_changed(unit: Unit)
+
+# every unit or object death passes through this, whatever dealt it
+signal actor_died(actor: BattleActor)

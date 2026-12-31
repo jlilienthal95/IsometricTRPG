@@ -11,6 +11,8 @@ func score(candidate: ActionCandidate, context: AIContext) -> float:
 	if candidate.ability == null:
 		return 0.0
 	var ability: AbilityData = candidate.ability
+	if AbilityLine.is_column_ability(ability):
+		return 0.5	# the chosen tile isn't a target
 	var target: BattleActor = context.grid.get_actor_at(candidate.target_cell)
 	if target == null:
 		return 0.0
